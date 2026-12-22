@@ -56,11 +56,11 @@ registerSurface({
       modeSelect.append(opt);
       modeSelect.disabled = true;
     } else {
-      const bwrapOpt = el("option", "Workbench Sandbox (bwrap)");
+      const bwrapOpt = el("option", "bwrap sandbox");
       bwrapOpt.value = "workbench_bwrap";
       modeSelect.append(bwrapOpt);
       if (allowedMode === "host") {
-        const hostOpt = el("option", "Host Shell (opt-in)");
+        const hostOpt = el("option", "Host shell");
         hostOpt.value = "host";
         modeSelect.append(hostOpt);
       }
@@ -110,6 +110,37 @@ registerSurface({
     host.append(root);
 
     let fallbackOut = null;
+    let styleObs = null;
+    let adoptedSheet = null;
+
+    function syncXtermAdoptedStyles() {
+      if (!adoptedSheet) return;
+      const chunks = [];
+      for (const st of termHost.querySelectorAll("style")) {
+        if (st.textContent) chunks.push(st.textContent);
+      }
+      try {
+        adoptedSheet.replaceSync(chunks.join("\n"));
+      } catch { /* ignore partial css */ }
+    }
+
+    function attachXtermStyleBridge() {
+      if (typeof CSSStyleSheet === "undefined" || !("adoptedStyleSheets" in document)) return;
+      adoptedSheet = new CSSStyleSheet();
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, adoptedSheet];
+      styleObs = new MutationObserver(() => syncXtermAdoptedStyles());
+      styleObs.observe(termHost, { childList: true, subtree: true, characterData: true });
+      syncXtermAdoptedStyles();
+    }
+
+    function detachXtermStyleBridge() {
+      styleObs?.disconnect();
+      styleObs = null;
+      if (adoptedSheet && "adoptedStyleSheets" in document) {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== adoptedSheet);
+      }
+      adoptedSheet = null;
+    }
 
     function appendOutput(text) {
       ringText = (ringText + text).slice(-24000);
@@ -154,8 +185,11 @@ registerSurface({
           fitAddon = new mod.FitAddon();
           term.loadAddon(fitAddon);
         }
+        attachXtermStyleBridge();
         term.open(termHost);
+        syncXtermAdoptedStyles();
         fitAddon?.fit?.();
+        syncXtermAdoptedStyles();
         term.onData(data => sendInput(data));
         term.onResize(({ cols, rows }) => sendResize(cols, rows));
         resizeObs = new ResizeObserver(() => {
@@ -203,6 +237,13 @@ registerSurface({
     async function connect() {
       banners.replaceChildren();
       await closeRemote();
+      ringText = "";
+      if (term) {
+        term.reset();
+        syncXtermAdoptedStyles();
+      } else if (fallbackOut) {
+        fallbackOut.textContent = "";
+      }
       const sess = ctx.getSession?.();
       if (!sess?.online) {
         banners.append(createInlineBanner("Link an EVI node to start a terminal session.", { kind: "warn" }));
@@ -293,6 +334,7 @@ registerSurface({
       unmount() {
         unmounted = true;
         resizeObs?.disconnect();
+        detachXtermStyleBridge();
         closeRemote();
         term?.dispose?.();
         root.remove();
