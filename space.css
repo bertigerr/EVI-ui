@@ -28,6 +28,7 @@ body, h1, h2, h3, p, pre, dl, dd { margin: 0 }
 body {
   height: 100dvh; display: grid; grid-template-rows: 4.2rem 2.8rem minmax(0,1fr);
   grid-template-columns: minmax(0,1fr);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   overflow: hidden; background: var(--canvas); color: var(--ink);
   --tint: color-mix(in srgb, var(--accent) 10%, transparent);
   --glass: color-mix(in srgb, var(--panel) 70%, transparent);
@@ -215,6 +216,8 @@ input:not([type="checkbox"], [type="range"]), select, .action {
 select { padding: .35rem .5rem; background: var(--panel) }
 input { accent-color: var(--accent) }
 #session { left: 1rem; right: auto }
+#connectors { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem }
+#connectors dl { margin-bottom: 0 }
 #telemetry { top: 7rem; right: var(--right) }
 dl { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: baseline }
 dt { color: var(--quiet) }
@@ -244,6 +247,7 @@ body.full > :not(#field, #restore, .icons) { display: none }
   #show-dock { display: inline-flex !important }
   #dock { display: none; position: absolute; inset: 0 auto 0 0; background: var(--panel); z-index: 2 }
   #dock.open { display: flex }
+  #connect input, #draft, select { font-size: max(16px, 1rem) }
   #dock section:first-child:not(.folded) { flex: 2 }
   #bar { display: grid; grid-template-columns: minmax(0,1fr) var(--right); grid-template-rows: 3rem 2.5rem }
   .brand { grid-column: span 2 }

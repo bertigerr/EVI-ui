@@ -2,12 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#191d23">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src http://127.0.0.1:* http://localhost:* https:; form-action 'none'; base-uri 'none'">
   <title>EVI // Active Space</title>
   <link rel="icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon-180.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="space.css">
   <script type="module" src="space.js"></script>
@@ -74,7 +75,7 @@
         <div class="kicker caps">Local session</div>
         <h1>Connect to EVI</h1>
         <form id="connect" autocomplete="off">
-          <label>Node URL<input id="address" type="url" required spellcheck="false" value="http://127.0.0.1:7700"></label>
+          <label>Node URL<input id="address" type="url" required spellcheck="false" placeholder="https://your-node.example" value="http://127.0.0.1:7700"></label>
           <label>Session token<input id="token" type="password" required autocomplete="off" placeholder="Paste your UI token"></label>
           <button class="action" id="link">Link node <svg><use href="#arrow"/></svg></button>
           <p id="problem" role="alert"></p>
@@ -109,6 +110,10 @@
     <h2 class="caps">Node</h2>
     <p id="location">No session</p>
     <p id="status" role="status"></p>
+    <section id="connectors" hidden>
+      <h2 class="caps">Connectors</h2>
+      <dl><dt>Telegram</dt><dd id="telegram"></dd></dl>
+    </section>
     <button class="action" id="leave">Link node</button>
   </div>
   <div id="telemetry" popover>

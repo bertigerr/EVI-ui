@@ -1,9 +1,14 @@
 # EVI-ui — Active Space (v2 preview)
 
-A zero-build browser workspace for [EVI-core](https://github.com/bertigerr/EVI-core)
+A desktop-first, zero-build browser workspace for [EVI-core](https://github.com/bertigerr/EVI-core)
 using the existing [v1 UI API](https://github.com/bertigerr/EVI-core/blob/main/docs/UI_API.md).
 No package manager, external assets or runtime libraries. Use a modern browser with
 ES modules, the Popover API and streaming fetch.
+
+Active Space is the primary desktop interface. The mobile app is a PWA using
+the same node and conversation history. Telegram is an optional messaging
+connector, not a prerequisite for either client. Its configuration is shown
+under **Node → Connectors**.
 
 ## Start a session
 
@@ -22,6 +27,14 @@ and allow the **browser's origin** on the node with `evi up --ui --ui-origin <or
 The UI sends the Bearer token in request headers only. A reload or disconnect
 clears the session. A transient stream failure retries with backoff and refreshes
 history without resending messages. Only display preferences persist in browser storage.
+
+## Mobile PWA
+
+Open the UI over a trusted private HTTPS origin on the phone and add it to
+the home screen. Enter the node's HTTPS URL and link it directly. The node
+must allow the UI origin. The desktop's loopback addresses are not reachable
+from the phone. Neither the UI server nor the API opens a network port beyond
+loopback by default. Installation does not grant network access or store a token.
 
 ## Working in Active Space
 

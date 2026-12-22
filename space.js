@@ -20,6 +20,8 @@ function controls() {
   $("location").textContent = s?.origin || "No session";
   $("stream").textContent = phase;
   $("status").textContent = state ? phase + " · EVI " + state.version : phase;
+  $("connectors").hidden = !state;
+  $("telegram").textContent = !state ? "" : state.telegram_enabled ? "Enabled" : "Disabled";
   $("leave").textContent = s ? "Disconnect" : "Link node";
   $("stream-lamp").className = online ? "ok" : s ? "wait" : "";
   $("model-lamp").className = online ? (state.hard_oom_active || state.soft_rotate_due ? "wait" : "ok") : "";
@@ -49,8 +51,7 @@ function controls() {
   for (const [label, value] of [
     ["Model", state.model], ["Provider", state.provider], ["Epoch", state.epoch_id],
     ["Context", percent(state.ctx_pct) + "%"], ["Cache hits", kv],
-    ["Memory", state.hard_oom_active ? "Limit reached" : state.soft_rotate_due ? "Rotation due" : "Normal"],
-    ["Telegram", state.telegram_enabled ? "Enabled" : "Disabled"], ["Session", phase]
+    ["Memory", state.hard_oom_active ? "Limit reached" : state.soft_rotate_due ? "Rotation due" : "Normal"]
   ]) $("details").append(make("dt", label), make("dd", value));
 }
 
@@ -463,4 +464,8 @@ document.addEventListener("visibilitychange", () => {
 });
 const supplied = new URLSearchParams(location.search).get("node");
 if (supplied) $("address").value = supplied;
+else if (!["localhost", "127.0.0.1"].includes(location.hostname)) {
+  // Loopback on a phone points to the phone, not the desktop running EVI.
+  $("address").value = "";
+}
 reset();
