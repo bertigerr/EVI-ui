@@ -445,6 +445,7 @@ export function createWorkspace({ field, onDrawerOpen, onStageChange, onDomainRe
 
   document.addEventListener("keydown", e => {
     if (e.isComposing || e.defaultPrevented) return;
+    if (document.body.classList.contains("onboarding-active")) return;
     if (e.ctrlKey || e.metaKey) {
       if (e.code === "KeyK") {
         e.preventDefault();
@@ -491,12 +492,16 @@ export function createWorkspace({ field, onDrawerOpen, onStageChange, onDomainRe
 
   return {
     openDocument,
+    openSpace,
     closeTab,
     select,
     showStage: name => (name ? openSpace(name) : select(null)),
     openDrawer,
     sideOpen,
     updateClock,
+    resetExplorer() {
+      resetTree("");
+    },
     setLinked(value) {
       linked = Boolean(value);
       if (!linked) {

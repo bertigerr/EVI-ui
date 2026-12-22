@@ -7,12 +7,17 @@ ES modules, Popover API, CSS Container Queries, and streaming `fetch()`.
 
 ## Start a session
 
-1. Start the local node with `evi up --ui` (add `--verbose` to write `EVI_HOME/logs/verbose.jsonl`).
-2. In a second terminal, run `python3 EVI-ui/serve.py --open --verbose`.
-3. Open `http://127.0.0.1:8787/` and check **Node URL** (default `http://127.0.0.1:7700`; use
-   `serve.py --node http://127.0.0.1:7701` to prefill another port).
-4. Read the ephemeral session token from `$EVI_HOME/runtime/ui.token`, paste it into
-   **Session token**, and click **Link node**. Never place a token in a URL.
+1. Start a local node with `evi up --ui` (or `--personal` / `--work`; add `--verbose` to write
+   `EVI_HOME/logs/verbose.jsonl`).
+2. In a second terminal, run `python3 EVI-ui/serve.py --open --verbose` (supports `--personal`,
+   `--work`, `--evi-home <dir>`, `--node <origin>`, and `--no-auto-link`).
+3. Open `http://127.0.0.1:8787/`. On local loopback, Active Space auto-links via same-origin
+   `POST /_ui/bootstrap` (strict `Host` / `Origin` / `Sec-Fetch-Site` / `X-EVI-Bootstrap` checks;
+   token stays strictly in JS memory). On a fresh node, the guided **First-Run Onboarding** wizard
+   configures provider/auth, node profile, and identity.
+4. For manual linking (`--no-auto-link` or remote HTTPS via `tailscale serve`), read
+   `$EVI_HOME/runtime/ui.token`, paste it into **Session token**, and click **Link node**. Never
+   place a token in a URL.
 
 Use loopback HTTP (`127.0.0.1` / `localhost`), not `file://`. For remote or mobile PWA access,
 place trusted HTTPS (`tailscale serve`) in front of the node and allow the browser origin via
@@ -43,10 +48,14 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
     (`POST /api/v1/workers/<pid>/action`). Active workers drive a soft terrain wake.
   - **Artefacts:** 3-layer Anti-Blind-Approve reflection diff reviewer (`Approve` without autofocus,
     mandatory confirmation gate for `identity/SOUL.md`, `Reject`, `Ask to revise`) plus staged skills.
-  - **Workbenches:** mounted workbenches, installed skills (`broker` / `sandbox`), deterministic
-    skill runner (`POST /api/v1/skills/run`) with `evi.workstation.v1` cards and connector status check.
+  - **Workbenches:** mount, create, Git-install, sync, health-check, approve declared brokers,
+    scaffold/distill/test/approve/share deterministic skills, and run installed skills
+    (`POST /api/v1/skills/run`) with `evi.workstation.v1` cards and connector status checks.
   - **Explorer:** read-only local directory tree (`showDirectoryPicker` with `webkitdirectory` and
     file-picker fallbacks) supporting text previews up to 1 MiB and images up to 12 MiB.
+- **Live Surface Discovery:** Active Space (`surface_manifest.js`) and Classic HUD register their
+  declarative `evi.ui_surface.v1` layout with `POST /api/v1/client/surface` so ROOT `self_inspect`
+  guides the user accurately through the active interface.
 - **Shortcuts:** `Ctrl/Cmd+K` opens settings, `F` expands the off-thread terrain field, `Esc`
   steps back through focus mode → drawer → dock → promoted space → Workspace.
 

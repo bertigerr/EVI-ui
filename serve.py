@@ -16,13 +16,23 @@ import logging
 import logging.handlers
 import os
 import signal
+import stat
 import sys
 import threading
+import tomllib
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 TRACE_PATH = "/_ui/verbose"
+BOOTSTRAP_PATH = "/_ui/bootstrap"
+DEFAULT_NODE_ORIGIN = "http://127.0.0.1:7700"
+PROFILE_DEFAULTS: dict[str, tuple[str, int]] = {
+    "personal": (".evi", 7700),
+    "work": (".evi-work", 7701),
+}
+MAX_TOKEN_BYTES = 4096
 EVENTS = {
     "open",
     "perf",
@@ -38,9 +48,28 @@ EVENTS = {
     "tool_end",
     "epoch_rotated",
     "model_switched",
+    "setup_completed",
+    "config_reloaded",
     "error",
     "worker_error",
 }
+SOURCES = frozenset(p.name for p in ROOT.iterdir() if p.is_file() and p.suffix in {".js", ".html"})
+ERROR_NAMES = frozenset({
+    "Error",
+    "TypeError",
+    "ReferenceError",
+    "RangeError",
+    "SyntaxError",
+    "URIError",
+    "EvalError",
+    "DOMException",
+    "AbortError",
+    "NetworkError",
+    "SecurityError",
+    "QuotaExceededError",
+    "UnhandledRejection",
+    "WorkerError",
+})
 ROUTES = {
     "state",
     "events",
@@ -50,6 +79,12 @@ ROUTES = {
     "memory",
     "skills",
     "skills/run",
+    "skills/distill",
+    "skills/share",
+    "workbenches",
+    "workbenches/install",
+    "workbenches/create",
+    "workbenches/mount",
     "chat",
     "chat/cancel",
     "models",
@@ -60,9 +95,13 @@ ROUTES = {
     "pilot-log",
     "workers",
     "setup",
+    "setup/complete",
+    "setup/chatgpt/start",
+    "setup/chatgpt/poll",
     "capabilities",
     "attachments",
     "artifacts",
+    "client/surface",
     "egress/grant",
 }
 COUNTERS = {
@@ -78,7 +117,135 @@ COUNTERS = {
     "slow_frames",
     "max_frame_ms",
     "max_input_ms",
+    "line",
+    "col",
 }
+
+
+def validate_node_origin(raw: str) -> str:
+    """Validate and normalize --node to a loopback HTTP or trusted HTTPS origin."""
+    text = raw.strip()
+    if not text:
+        return DEFAULT_NODE_ORIGIN
+    parsed = urlsplit(text)
+    if (
+        parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in {"", "/"}
+    ):
+        raise ValueError("Node URL must be an origin without path, query, fragment, or credentials")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Node URL has an invalid port") from exc
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "http" and host in {"127.0.0.1", "localhost"}:
+        return f"http://{parsed.netloc}"
+    if parsed.scheme == "https" and host:
+        return f"https://{parsed.netloc}"
+    raise ValueError("Node URL must be http://127.0.0.1:<port>, http://localhost:<port>, or https://<host>")
+
+
+def read_default_node_profile() -> str:
+    """Read ~/.config/evi/default_node (or XDG_CONFIG_HOME) safely without following symlinks."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg).expanduser() if xdg else (Path.home() / ".config")
+    path = (base / "evi" / "default_node").resolve()
+    if path.is_symlink() or not path.exists():
+        return "personal"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return "personal"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > 64:
+            return "personal"
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            fd = -1
+            raw = fh.read(65)
+    except OSError:
+        return "personal"
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    value = raw.decode("utf-8", errors="ignore").strip().lower()
+    return value if value in PROFILE_DEFAULTS else "personal"
+
+
+def profile_home(profile: str) -> Path:
+    folder, _ = PROFILE_DEFAULTS[profile]
+    return (Path.home() / folder).resolve()
+
+
+def infer_node_origin(evi_home: Path, fallback_port: int = 7700) -> str:
+    """Read [node].listen port from kernel.toml safely (no symlinks) or fall back to default loopback port."""
+    cfg_path = evi_home / "kernel.toml"
+    if cfg_path.is_symlink() or not cfg_path.is_file():
+        return f"http://127.0.0.1:{fallback_port}"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(cfg_path, flags)
+    except OSError:
+        return f"http://127.0.0.1:{fallback_port}"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 131072:
+            return f"http://127.0.0.1:{fallback_port}"
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            fd = -1
+            parsed = tomllib.loads(fh.read().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return f"http://127.0.0.1:{fallback_port}"
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    node_tb = parsed.get("node")
+    if isinstance(node_tb, dict):
+        listen = str(node_tb.get("listen", "")).strip()
+        _, _, raw_port = listen.rpartition(":")
+        if raw_port.isdigit() and 1 <= int(raw_port) <= 65535:
+            return f"http://127.0.0.1:{int(raw_port)}"
+    return f"http://127.0.0.1:{fallback_port}"
+
+
+def read_ui_token(evi_home: Path) -> str | None:
+    """Safely read <evi_home>/runtime/ui.token without following symlinks."""
+    runtime_dir = evi_home / "runtime"
+    token_path = runtime_dir / "ui.token"
+    if runtime_dir.is_symlink() or not runtime_dir.is_dir():
+        return None
+    if token_path.is_symlink() or not token_path.exists():
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(token_path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > MAX_TOKEN_BYTES:
+            return None
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            fd = -1
+            raw = fh.read(MAX_TOKEN_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(raw) > MAX_TOKEN_BYTES:
+        return None
+    try:
+        token = raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return None
+    if not token or len(token) > 512 or any(ch.isspace() for ch in token):
+        return None
+    return token
 
 
 def trace_rows(raw: bytes) -> list[str]:
@@ -94,6 +261,10 @@ def trace_rows(raw: bytes) -> list[str]:
         row: dict[str, object] = {"ts": ts, "kind": event["kind"]}
         if event.get("route") in ROUTES:
             row["route"] = event["route"]
+        if event.get("source") in SOURCES:
+            row["source"] = event["source"]
+        if event.get("error_name") in ERROR_NAMES:
+            row["error_name"] = event["error_name"]
         for key in COUNTERS:
             value = event.get(key)
             if type(value) is int and 0 <= value <= 2**53 - 1:
@@ -104,17 +275,114 @@ def trace_rows(raw: bytes) -> list[str]:
 
 class _HUDHandler(http.server.SimpleHTTPRequestHandler):
     trace: logging.Logger | None = None
+    evi_home: Path | None = None
+    no_auto_link: bool = False
+    node_origin: str = DEFAULT_NODE_ORIGIN
+    allow_profile_switch: bool = False
+    default_profile: str = "personal"
+
+    def _send_json(self, status: int, payload: dict[str, object]) -> None:
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _reject_method(self) -> None:
+        self._send_json(405, {"error": "method_not_allowed"})
+
+    do_PUT = _reject_method
+    do_DELETE = _reject_method
+    do_PATCH = _reject_method
+    do_TRACE = _reject_method
+    do_OPTIONS = _reject_method
 
     def do_GET(self) -> None:
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path == BOOTSTRAP_PATH:
+            self._reject_method()
+            return
         if self.path != TRACE_PATH:
             return super().do_GET()
         # A static host might also return 200 (an HTML fallback). Only 204 opts in.
-        self.send_response(204 if self.trace else 200)
+        trace = getattr(self.server, "trace", self.trace)
+        self.send_response(204 if trace else 200)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _handle_bootstrap(self) -> None:
+        host = self.headers.get("Host", "")
+        port = self.server.server_address[1]
+        sec_fetch_site = self.headers.get("Sec-Fetch-Site")
+        if (
+            host not in {f"127.0.0.1:{port}", f"localhost:{port}"}
+            or self.headers.get("Origin") != f"http://{host}"
+            or (sec_fetch_site is not None and sec_fetch_site != "same-origin")
+            or self.headers.get("X-EVI-Bootstrap") != "1"
+        ):
+            self._send_json(403, {"error": "forbidden"})
+            return
+        if "Transfer-Encoding" in self.headers:
+            self._send_json(400, {"error": "invalid_request"})
+            return
+        raw_body = b""
+        raw_len = self.headers.get("Content-Length", "0").strip()
+        if raw_len:
+            if not raw_len.isdigit():
+                self._send_json(400, {"error": "invalid_length"})
+                return
+            size = int(raw_len)
+            if size > 1024:
+                self._send_json(413, {"error": "payload_too_large"})
+                return
+            if size > 0:
+                try:
+                    self.connection.settimeout(3)
+                    raw_body = self.rfile.read(size)
+                except TimeoutError:
+                    self._send_json(400, {"error": "timeout"})
+                    return
+        requested_profile = ""
+        if raw_body.strip():
+            try:
+                parsed_body = json.loads(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                self._send_json(400, {"error": "invalid_json"})
+                return
+            if isinstance(parsed_body, dict) and parsed_body.get("profile") is not None:
+                cand = str(parsed_body.get("profile") or "").strip().lower()
+                if cand not in PROFILE_DEFAULTS:
+                    self._send_json(400, {"error": "invalid_profile"})
+                    return
+                requested_profile = cand
+
+        no_auto_link = bool(getattr(self.server, "no_auto_link", self.no_auto_link))
+        evi_home = getattr(self.server, "evi_home", self.evi_home)
+        node_origin = str(getattr(self.server, "node_origin", self.node_origin) or DEFAULT_NODE_ORIGIN)
+        allow_switch = bool(getattr(self.server, "allow_profile_switch", self.allow_profile_switch))
+        resolved_profile = str(getattr(self.server, "default_profile", self.default_profile) or "personal")
+
+        if no_auto_link or not isinstance(evi_home, Path):
+            self._send_json(404, {"available": False})
+            return
+        if requested_profile and allow_switch:
+            _, default_port = PROFILE_DEFAULTS[requested_profile]
+            evi_home = profile_home(requested_profile)
+            node_origin = infer_node_origin(evi_home, fallback_port=default_port)
+            resolved_profile = requested_profile
+        token = read_ui_token(evi_home)
+        if not token:
+            self._send_json(404, {"available": False})
+            return
+        self._send_json(200, {"origin": node_origin, "token": token, "profile": resolved_profile})
+
     def do_POST(self) -> None:
-        if not self.trace or self.path != TRACE_PATH:
+        if self.path == BOOTSTRAP_PATH:
+            self._handle_bootstrap()
+            return
+        trace = getattr(self.server, "trace", self.trace)
+        if not trace or self.path != TRACE_PATH:
             return self.send_error(404)
         host = self.headers.get("Host", "")
         port = self.server.server_address[1]
@@ -134,7 +402,7 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
         except (ValueError, TypeError, RecursionError, TimeoutError):
             return self.send_error(400)
         for row in rows:
-            self.trace.info(row)
+            trace.info(row)
         self.send_response(204)
         self.end_headers()
 
@@ -143,6 +411,7 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if self.path.split("?", 1)[0].endswith("hud.html"):
             self.send_header(
                 "Content-Security-Policy",
@@ -156,6 +425,27 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
         return
 
 
+def create_server(
+    port: int,
+    *,
+    evi_home: Path,
+    no_auto_link: bool = False,
+    node_origin: str = DEFAULT_NODE_ORIGIN,
+    trace: logging.Logger | None = None,
+    allow_profile_switch: bool = False,
+    default_profile: str = "personal",
+) -> http.server.ThreadingHTTPServer:
+    handler = functools.partial(_HUDHandler, directory=str(ROOT))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server.evi_home = evi_home  # type: ignore[attr-defined]
+    server.no_auto_link = no_auto_link  # type: ignore[attr-defined]
+    server.node_origin = node_origin  # type: ignore[attr-defined]
+    server.trace = trace  # type: ignore[attr-defined]
+    server.allow_profile_switch = allow_profile_switch  # type: ignore[attr-defined]
+    server.default_profile = default_profile  # type: ignore[attr-defined]
+    return server
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Serve EVI Active Space locally on 127.0.0.1.")
     parser.add_argument("--port", type=int, default=8787, help="Loopback port (default: 8787)")
@@ -167,17 +457,72 @@ def main(argv: list[str] | None = None) -> int:
         help="Log local UI timings to EVI_HOME/logs/ui-verbose.jsonl",
     )
     parser.add_argument(
+        "--evi-home",
+        default="",
+        help="EVI home directory (defaults to EVI_HOME or remembered default node)",
+    )
+    prof_group = parser.add_mutually_exclusive_group()
+    prof_group.add_argument(
+        "--personal",
+        dest="profile",
+        action="store_const",
+        const="personal",
+        default="",
+        help="Target the Personal node (~/.evi · port 7700)",
+    )
+    prof_group.add_argument(
+        "--work",
+        dest="profile",
+        action="store_const",
+        const="work",
+        default="",
+        help="Target the Work node (~/.evi-work · port 7701)",
+    )
+    parser.add_argument(
+        "--no-auto-link",
+        action="store_true",
+        help="Disable automatic local loopback session bootstrap via /_ui/bootstrap",
+    )
+    parser.add_argument(
         "--node",
         default="",
-        help="Optional EVI UI API base URL to pre-fill in LINK NODE (e.g. http://127.0.0.1:7700)",
+        help="Optional EVI UI API base URL to pre-fill and bootstrap (e.g. http://127.0.0.1:7700)",
     )
     args = parser.parse_args(argv)
     if not (1 <= args.port <= 65535):
         print("Error: --port must be in 1..65535", file=sys.stderr)
         return 2
+    if args.evi_home and args.profile:
+        print("Error: cannot combine --evi-home with --personal/--work", file=sys.stderr)
+        return 2
 
+    explicit_home = bool(args.evi_home or os.environ.get("EVI_HOME", "").strip())
+    if args.profile:
+        chosen_profile = args.profile
+        evi_home = profile_home(chosen_profile)
+        fallback_port = PROFILE_DEFAULTS[chosen_profile][1]
+    elif explicit_home:
+        evi_home = Path(args.evi_home or os.environ.get("EVI_HOME", "")).expanduser().resolve()
+        chosen_profile = "work" if evi_home == profile_home("work") else "personal"
+        fallback_port = PROFILE_DEFAULTS[chosen_profile][1]
+    else:
+        chosen_profile = read_default_node_profile()
+        evi_home = profile_home(chosen_profile)
+        fallback_port = PROFILE_DEFAULTS[chosen_profile][1]
+
+    try:
+        node_origin = (
+            validate_node_origin(args.node)
+            if args.node.strip()
+            else infer_node_origin(evi_home, fallback_port=fallback_port)
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    logger: logging.Logger | None = None
     if args.verbose:
-        logs = Path(os.environ.get("EVI_HOME") or "~/.evi").expanduser().resolve() / "logs"
+        logs = evi_home / "logs"
         if logs.is_relative_to(ROOT):
             parser.error("Choose an EVI_HOME outside the static asset directory")
         logs.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -187,6 +532,9 @@ def main(argv: list[str] | None = None) -> int:
         logger = logging.getLogger("evi.ui")
         logger.setLevel(logging.INFO)
         logger.propagate = False
+        for old_handler in list(logger.handlers):
+            logger.removeHandler(old_handler)
+            old_handler.close()
         logger.addHandler(
             logging.handlers.RotatingFileHandler(
                 path, maxBytes=4 * 1024 * 1024, backupCount=1, encoding="utf-8"
@@ -196,8 +544,15 @@ def main(argv: list[str] | None = None) -> int:
         _HUDHandler.trace = logger
         print(f"UI timings: {path}", flush=True)
 
-    handler = functools.partial(_HUDHandler, directory=str(ROOT))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler)
+    server = create_server(
+        args.port,
+        evi_home=evi_home,
+        no_auto_link=bool(args.no_auto_link),
+        node_origin=node_origin,
+        trace=logger,
+        allow_profile_switch=not explicit_home,
+        default_profile=chosen_profile,
+    )
     stop_started = threading.Event()
 
     def _request_shutdown(*_args: object) -> None:
@@ -208,22 +563,29 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, _request_shutdown)
     signal.signal(signal.SIGINT, _request_shutdown)
-    if _HUDHandler.trace:
-        _HUDHandler.trace.info(
+    if logger:
+        logger.info(
             json.dumps(
-                {"ts": datetime.datetime.now(datetime.UTC).isoformat(), "kind": "server_start"}
+                {
+                    "ts": datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds"),
+                    "kind": "server_start",
+                },
+                separators=(",", ":"),
             )
         )
     url = f"http://127.0.0.1:{args.port}/"
     if args.node.strip():
-        from urllib.parse import urlencode
-
-        url += "?" + urlencode({"node": args.node.strip()})
+        url += "?" + urlencode({"node": node_origin})
 
     print(f"EVI Active Space listening on {url}", flush=True)
-    print("  1. Start EVI UI API:  evi up --ui", flush=True)
-    print("  2. Read session token:    cat ~/.evi/runtime/ui.token", flush=True)
-    print("  3. Paste the token and click Link node (token kept in RAM only).", flush=True)
+    if args.no_auto_link:
+        print("  Auto-link: disabled (--no-auto-link)", flush=True)
+        print("  1. Start EVI UI API:  evi up --ui", flush=True)
+        print("  2. Read session token:    cat ~/.evi/runtime/ui.token", flush=True)
+        print("  3. Paste the token and click Link node (token kept in RAM only).", flush=True)
+    else:
+        print("  Auto-link: enabled on same-origin loopback (token kept in RAM only)", flush=True)
+        print("  Start EVI UI API:  evi up --ui", flush=True)
     if args.open:
         webbrowser.open(url)
     try:

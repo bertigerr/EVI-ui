@@ -23,6 +23,66 @@ function flush() {
   }).catch(() => { /* A missing trace collector must not interrupt a session. */ });
 }
 
+const SOURCE_RE = /^[A-Za-z0-9._-]+\.(?:js|html)$/;
+const ERROR_NAME_RE = /^[A-Za-z]{1,32}$/;
+
+function safeSource(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl) return undefined;
+  try {
+    const parsed = new URL(rawUrl, location.href);
+    if (parsed.origin !== location.origin) return undefined;
+    const base = parsed.pathname.split("/").pop() || "";
+    return SOURCE_RE.test(base) ? base : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeErrorName(raw, fallback) {
+  return typeof raw === "string" && ERROR_NAME_RE.test(raw) ? raw : fallback;
+}
+
+function stackLocation(stack) {
+  if (typeof stack !== "string" || !stack) return {};
+  const prefix = location.origin + "/";
+  for (const rawLine of stack.split("\n")) {
+    const idx = rawLine.indexOf(prefix);
+    if (idx < 0) continue;
+    const tail = rawLine.slice(idx + prefix.length).replace(/\)+$/, "");
+    const match = tail.match(/^([^?#:\s]+\.(?:js|html)):(\d+):(\d+)/);
+    if (!match) continue;
+    const file = match[1].split("/").pop() || "";
+    const [, , lineStr, colStr] = match;
+    if (!SOURCE_RE.test(file)) continue;
+    const line = Number(lineStr);
+    const col = Number(colStr);
+    const loc = { source: file };
+    if (Number.isSafeInteger(line) && line > 0) loc.line = line;
+    if (Number.isSafeInteger(col) && col > 0) loc.col = col;
+    return loc;
+  }
+  return {};
+}
+
+export function errorContext(event, fallbackName = "Error") {
+  const fields = { error_name: safeErrorName(event?.error?.name, fallbackName) };
+  const source = safeSource(event?.filename);
+  if (source) fields.source = source;
+  if (Number.isSafeInteger(event?.lineno) && event.lineno > 0) fields.line = event.lineno;
+  if (Number.isSafeInteger(event?.colno) && event.colno > 0) fields.col = event.colno;
+  if (!fields.source && event?.error?.stack) {
+    Object.assign(fields, stackLocation(event.error.stack));
+  }
+  return fields;
+}
+
+function rejectionContext(event) {
+  const reason = event?.reason;
+  const fields = { error_name: safeErrorName(reason?.name, "UnhandledRejection") };
+  if (reason?.stack) Object.assign(fields, stackLocation(reason.stack));
+  return fields;
+}
+
 export function trace(kind, fields = {}) {
   if (!enabled) return;
   batch.push({ kind, at: Date.now(), ...fields });
@@ -53,8 +113,14 @@ function observe() {
       passive: true,
     });
   }
-  addEventListener("error", () => trace("error"));
-  addEventListener("unhandledrejection", () => trace("error"));
+  addEventListener("error", e => {
+    trace("error", errorContext(e, "Error"));
+    flush();
+  });
+  addEventListener("unhandledrejection", e => {
+    trace("error", rejectionContext(e));
+    flush();
+  });
   const screen = () => {
     const animateBox = document.getElementById("animate");
     return {

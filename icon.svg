@@ -1,8 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" fill="#06080b"/>
-  <polygon points="24,8 120,8 120,104 104,120 8,120 8,24" stroke="#c4d4e6" stroke-opacity="0.32" stroke-width="2" fill="#0a0e14"/>
-  <circle cx="64" cy="64" r="38" stroke="#f59e0b" stroke-width="4" stroke-dasharray="178 240" transform="rotate(135 64 64)"/>
-  <circle cx="64" cy="64" r="28" stroke="#38bdf8" stroke-width="2.5" stroke-dasharray="126 176" transform="rotate(135 64 64)"/>
-  <path d="M64 14v8M64 106v8M14 64h8M106 64h8" stroke="#c4d4e6" stroke-opacity="0.55" stroke-width="2"/>
-  <path d="M58 64h12M64 58v12" stroke="#f59e0b" stroke-width="2"/>
+  <rect x="1" y="1" width="126" height="126" rx="28" fill="#141822" stroke="#262D3F" stroke-width="2"/>
+  <g fill="#D97706">
+    <path d="M 44.22 42.33 L 51.08 42.33 L 34.23 92.17 L 27.37 92.17 Z"/>
+    <path d="M 65.87 25 L 72.73 25 L 55.88 74.83 L 49.02 74.83 Z"/>
+  </g>
+  <g fill="#F1CE65">
+    <path d="M 72.12 53.17 L 78.98 53.17 L 62.13 103 L 55.27 103 Z"/>
+    <path d="M 93.77 35.83 L 100.63 35.83 L 83.78 85.67 L 76.92 85.67 Z"/>
+  </g>
 </svg>

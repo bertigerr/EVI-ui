@@ -2146,7 +2146,60 @@
     return data;
   }
 
+  const HUD_SURFACE_MANIFEST = Object.freeze({
+    schema: "evi.ui_surface.v1",
+    client_id: "evi-ui-hud",
+    name: "EVI Classic HUD",
+    version: "1.0",
+    areas: [
+      {
+        id: "comms",
+        label: "Comms (Chat)",
+        location: "Center Workspace",
+        summary: "Streaming conversation, tool timeline, workstation cards, and turn abort.",
+        actions: ["Send message", "Abort in-flight turn"],
+      },
+      {
+        id: "roster",
+        label: "Model & Worker Roster",
+        location: "Top Bar / Modal",
+        summary: "Model catalog, custom gateway probe, confirmed model switch & rotate, and worker profiles.",
+        actions: ["Probe gateway models", "Switch & rotate ROOT model"],
+      },
+      {
+        id: "links",
+        label: "Workstation & Skills",
+        location: "Side Panel",
+        summary: "Mounted workbenches, corporate connectors (tracker/wiki/chat/mail/code), and direct skill runner.",
+        actions: ["Run skill directly (~0 tokens)", "Inspect connector health"],
+      },
+      {
+        id: "memory",
+        label: "Memory & Pilot Log",
+        location: "Side Panel",
+        summary: "Global state, profile, SOUL preview, FTS5 search, and Pilot Log entries.",
+        actions: ["Search memory", "Add Pilot Log entry"],
+      },
+      {
+        id: "sortie",
+        label: "Sortie & Diffs",
+        location: "Side Panel",
+        summary: "Live worker controls (approve/resume/kill) and pending reflection diff approval.",
+        actions: ["Control running workers", "Approve or reject pending diffs"],
+      },
+    ],
+    shortcuts: [
+      { keys: "Ctrl+K", action: "Open Command Palette" },
+      { keys: "Esc", action: "Close active modal or popover" },
+    ],
+    quick_tasks: [
+      { goal: "Run any HUD action quickly", how: "Press Ctrl+K to open the Command Palette." },
+      { goal: "Switch model or gateway", how: "Open Roster from the top bar → probe or pick a model → Switch & Rotate." },
+    ],
+  });
+
   async function hydrateLiveAll() {
+    apiFetch("/api/v1/client/surface", { method: "POST", body: HUD_SURFACE_MANIFEST }).catch(() => {});
     const [st, msgs, tsk, sk, setup, pl] = await Promise.all([
       apiFetch("/api/v1/state"),
       apiFetch("/api/v1/messages?limit=80"),
@@ -3323,7 +3376,7 @@
 
     if (session.mode === "live") {
       try {
-        await apiFetch("/api/v1/chat", { method: "POST", body: { text } });
+        await apiFetch("/api/v1/chat", { method: "POST", body: { text, surface: HUD_SURFACE_MANIFEST.client_id } });
       } catch (err) {
         handleSseEvent("turn_error", { error: err.message });
       }

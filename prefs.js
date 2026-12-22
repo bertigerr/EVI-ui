@@ -7,22 +7,53 @@ const DISPLAY_DEFAULTS = { resolution: "auto", diagonal: "27", scale: "100" };
 const APPEARANCE_DEFAULTS = { panels: "glass", cursor: "prism" };
 const VISUAL_DEFAULTS = { ...DISPLAY_DEFAULTS, ...APPEARANCE_DEFAULTS };
 const SWATCHES = {
-  Yellow: "#f1ce65",
+  Gold: "#f1ce65",
   Violet: "#b19afd",
   Ice: "#86b8f5",
   Mint: "#62cfbb",
   Rose: "#ef96b9",
   Coral: "#ee9879",
 };
-const DEFAULT_PROFILES = {
-  personal: { label: "Personal", url: "http://127.0.0.1:7700", color: "#f1ce65" },
-  work: { label: "Work", url: "http://127.0.0.1:7701", color: "#b19afd" },
+const BRAND_DUETS = {
+  "#f1ce65": "#d97706",
+  "#b19afd": "#7c5cff",
+  "#86b8f5": "#2563eb",
+  "#62cfbb": "#059669",
+  "#ef96b9": "#e11d48",
+  "#ee9879": "#d95b38",
 };
+const DEFAULT_PROFILES = {
+  personal: { label: "Personal", url: "http://127.0.0.1:7700", color: "#f1ce65", color2: "#d97706", singleStripe: false, customizedLabel: false, customizedColor: false },
+  work: { label: "Work", url: "http://127.0.0.1:7701", color: "#b19afd", color2: "#7c5cff", singleStripe: false, customizedLabel: false, customizedColor: false },
+};
+
+function defaultPartnerColor(hex) {
+  const clean = HEX_RE.test(hex) ? hex.toLowerCase() : "#f1ce65";
+  if (BRAND_DUETS[clean]) return BRAND_DUETS[clean];
+  const rgb = clean.slice(1).match(/../g).map(c => parseInt(c, 16));
+  const darkened = rgb.map(c => clamp(Math.round(c * 0.72), 0, 255));
+  return "#" + darkened.map(c => c.toString(16).padStart(2, "0")).join("");
+}
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 const displayRatio = window.devicePixelRatio || 1;
 
-export function createPrefs({ onVisualChange, onProfileSelect }) {
+function mixAccentHex(hex, light) {
+  const clean = HEX_RE.test(hex) ? hex : "#f1ce65";
+  const rgb = clean.slice(1).match(/../g).map(c => parseInt(c, 16));
+  const level = 0.213 * rgb[0] + 0.715 * rgb[1] + 0.072 * rgb[2];
+  const weight = light
+    ? Math.min(0.94, 97 / Math.max(level, 1))
+    : Math.min(0.94, 102 / Math.max(255 - level, 1));
+  const target = light ? [7, 16, 33] : [255, 255, 255];
+  const mixedRgb = rgb.map((c, i) => clamp(Math.round(c * weight + target[i] * (1 - weight)), 0, 255));
+  return {
+    css: `color-mix(in srgb, ${clean} ${Math.round(100 * weight)}%, ${light ? "#071021" : "white"})`,
+    hex: "#" + mixedRgb.map(c => c.toString(16).padStart(2, "0")).join(""),
+  };
+}
+
+export function createPrefs({ onVisualChange, onProfileSelect, onProfileRequest, onThemeChange } = {}) {
   const html = document.documentElement;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const tuning = $("tuning");
@@ -75,12 +106,28 @@ export function createPrefs({ onVisualChange, onProfileSelect }) {
         if (!src || typeof src !== "object") continue;
         if (typeof src.label === "string" && src.label.trim()) {
           prefs.profiles[key].label = src.label.trim().slice(0, 24);
+          if (typeof src.customizedLabel === "boolean") {
+            prefs.profiles[key].customizedLabel = src.customizedLabel;
+          } else {
+            prefs.profiles[key].customizedLabel = prefs.profiles[key].label !== DEFAULT_PROFILES[key].label;
+          }
         }
         if (typeof src.url === "string" && src.url.trim().length <= 200) {
           prefs.profiles[key].url = src.url.trim();
         }
         if (typeof src.color === "string" && HEX_RE.test(src.color)) {
           prefs.profiles[key].color = src.color;
+          prefs.profiles[key].color2 = (typeof src.color2 === "string" && HEX_RE.test(src.color2))
+            ? src.color2
+            : defaultPartnerColor(src.color);
+          if (typeof src.singleStripe === "boolean") {
+            prefs.profiles[key].singleStripe = src.singleStripe;
+          }
+          if (typeof src.customizedColor === "boolean") {
+            prefs.profiles[key].customizedColor = src.customizedColor;
+          } else {
+            prefs.profiles[key].customizedColor = src.color.toLowerCase() !== DEFAULT_PROFILES[key].color.toLowerCase();
+          }
         }
       }
       for (const key of SETTINGS_KEYS) {
@@ -113,7 +160,8 @@ export function createPrefs({ onVisualChange, onProfileSelect }) {
   }
 
   function resolvedAccent() {
-    return getComputedStyle($("scope-name")).color || activeProfile().color;
+    const color = activeProfile().color;
+    return mixAccentHex(HEX_RE.test(color) ? color : DEFAULT_PROFILES[prefs.activeProfile].color, isLight()).hex;
   }
 
   function setPointer() {
@@ -174,26 +222,34 @@ export function createPrefs({ onVisualChange, onProfileSelect }) {
     html.dataset.theme = prefs.theme;
     for (const key of ["personal", "work"]) {
       const hex = HEX_RE.test(prefs.profiles[key].color) ? prefs.profiles[key].color : DEFAULT_PROFILES[key].color;
-      const rgb = hex.slice(1).match(/../g).map(c => parseInt(c, 16));
-      const level = 0.213 * rgb[0] + 0.715 * rgb[1] + 0.072 * rgb[2];
-      const weight = isLight()
-        ? Math.min(0.94, 97 / Math.max(level, 1))
-        : Math.min(0.94, 102 / Math.max(255 - level, 1));
-      const mixed = `color-mix(in srgb, ${hex} ${Math.round(100 * weight)}%, ${isLight() ? "#071021" : "white"})`;
+      const mixed = mixAccentHex(hex, isLight()).css;
       const btn = $("profile-" + key);
       if (btn) btn.style.setProperty("--profile", mixed);
       if (key === prefs.activeProfile) html.style.setProperty("--profile", mixed);
     }
     const current = activeProfile();
-    $("accent").value = current.color;
-    $("accent-value").value = current.color.toUpperCase();
+    const cMain = HEX_RE.test(current.color) ? current.color : DEFAULT_PROFILES[prefs.activeProfile].color;
+    const cPartner = HEX_RE.test(current.color2) ? current.color2 : defaultPartnerColor(cMain);
+    const single = Boolean(current.singleStripe);
+    html.style.setProperty("--brand-1", single ? cMain : cPartner);
+    html.style.setProperty("--brand-2", cMain);
+    $("accent").value = cMain;
+    $("accent-value").value = cMain.toUpperCase();
+    if ($("accent-2")) {
+      $("accent-2").value = single ? cMain : cPartner;
+      $("accent-2").disabled = single;
+      $("accent-2-value").value = (single ? cMain : cPartner).toUpperCase();
+      $("accent-2-row").classList.toggle("is-locked", single);
+    }
+    if ($("single-stripe")) $("single-stripe").checked = single;
     $("theme").replaceChildren(icon(isLight() ? "moon" : "sun"));
     const themeTitle = "Switch to " + (isLight() ? "dark" : "light") + " theme";
     $("theme").title = themeTitle;
     $("theme").setAttribute("aria-label", themeTitle);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute("content", isLight() ? "#e7ebf1" : "#191d23");
+    if (metaTheme) metaTheme.setAttribute("content", isLight() ? "#dce0e7" : "#141822");
     setPointer();
+    onThemeChange?.(isLight());
     if (notify) emitVisual();
   }
 
@@ -267,15 +323,18 @@ export function createPrefs({ onVisualChange, onProfileSelect }) {
     };
   }
 
-  // Swatches
+  // Swatches (two-tone brand pairs)
   for (const [label, color] of Object.entries(SWATCHES)) {
+    const partner = defaultPartnerColor(color);
     const swatch = el("button");
     swatch.type = "button";
-    swatch.style.backgroundColor = color;
+    swatch.style.background = `linear-gradient(135deg, ${partner} 50%, ${color} 50%)`;
     swatch.title = label;
     swatch.setAttribute("aria-label", label);
     swatch.onclick = () => {
       activeProfile().color = color;
+      activeProfile().color2 = partner;
+      activeProfile().customizedColor = true;
       applyColours();
       save();
     };
@@ -285,29 +344,60 @@ export function createPrefs({ onVisualChange, onProfileSelect }) {
   $("accent").oninput = e => {
     if (!HEX_RE.test(e.target.value)) return;
     activeProfile().color = e.target.value;
+    activeProfile().customizedColor = true;
     applyColours();
     save();
   };
 
-  $("theme").onclick = () => {
+  if ($("accent-2")) {
+    $("accent-2").oninput = e => {
+      if (!HEX_RE.test(e.target.value)) return;
+      activeProfile().color2 = e.target.value;
+      activeProfile().customizedColor = true;
+      applyColours();
+      save();
+    };
+  }
+
+  if ($("single-stripe")) {
+    $("single-stripe").onchange = e => {
+      activeProfile().singleStripe = Boolean(e.target.checked);
+      applyColours();
+      save();
+    };
+  }
+
+  function toggleTheme() {
     prefs.theme = isLight() ? "dark" : "light";
     applyColours();
     save();
-  };
+  }
+
+  $("theme").onclick = toggleTheme;
+
+  function setActiveProfile(key, { notify = true } = {}) {
+    if (key !== "personal" && key !== "work") return;
+    prefs.activeProfile = key;
+    updateProfileUI();
+    applyColours(notify);
+    save();
+  }
 
   for (const key of ["personal", "work"]) {
     $("profile-" + key).onclick = () => {
-      prefs.activeProfile = key;
-      updateProfileUI();
-      applyColours();
-      save();
-      onProfileSelect(activeProfile(), key);
+      if (onProfileRequest) {
+        onProfileRequest(key, prefs.profiles[key]);
+        return;
+      }
+      setActiveProfile(key);
+      onProfileSelect?.(activeProfile(), key);
     };
   }
 
   $("profile-label").oninput = e => {
     const clean = e.target.value.trim().slice(0, 24);
     activeProfile().label = clean || (prefs.activeProfile === "work" ? "Work" : "Personal");
+    activeProfile().customizedLabel = Boolean(clean);
     updateProfileUI();
     save();
   };
@@ -392,13 +482,108 @@ export function createPrefs({ onVisualChange, onProfileSelect }) {
   });
   window.addEventListener("resize", fitDisplay);
 
+  function applyNodeSetup({ profile, label, color, url } = {}) {
+    if (profile === "personal" || profile === "work") {
+      prefs.activeProfile = profile;
+    }
+    const current = activeProfile();
+    if (typeof label === "string" && label.trim()) {
+      current.label = label.trim().slice(0, 24);
+      current.customizedLabel = true;
+    }
+    if (typeof color === "string" && HEX_RE.test(color)) {
+      current.color = color.toLowerCase();
+      current.color2 = defaultPartnerColor(current.color);
+      current.customizedColor = true;
+    }
+    if (typeof url === "string" && url.trim() && url.trim().length <= 200) {
+      current.url = url.trim();
+    }
+    updateProfileUI();
+    applyColours();
+    save();
+  }
+
+  function previewColor(color) {
+    if (typeof color !== "string" || !HEX_RE.test(color)) return;
+    const mixed = mixAccentHex(color, isLight()).css;
+    html.style.setProperty("--profile", mixed);
+    html.style.setProperty("--brand-1", defaultPartnerColor(color));
+    html.style.setProperty("--brand-2", color);
+    setPointer();
+    emitVisual();
+  }
+
+  function syncNodeFromState(data, origin = "") {
+    if (!data || typeof data !== "object") return false;
+    let changed = false;
+    const targetKey = data.node_profile === "work" ? "work" : data.node_profile === "personal" ? "personal" : null;
+    if (targetKey && prefs.activeProfile !== targetKey) {
+      prefs.activeProfile = targetKey;
+      changed = true;
+    }
+    const current = activeProfile();
+    if (typeof origin === "string" && origin.trim() && origin.trim().length <= 200 && current.url !== origin.trim()) {
+      current.url = origin.trim();
+      changed = true;
+    }
+    if (
+      typeof data.node_name === "string" &&
+      data.node_name.trim() &&
+      data.node_name.trim() !== "Workstation Node" &&
+      !current.customizedLabel
+    ) {
+      const clean = data.node_name.trim().slice(0, 24);
+      if (current.label !== clean) {
+        current.label = clean;
+        changed = true;
+      }
+    }
+    if (typeof data.node_accent === "string" && HEX_RE.test(data.node_accent) && !current.customizedColor) {
+      const cleanColor = data.node_accent.toLowerCase();
+      if (current.color.toLowerCase() !== cleanColor) {
+        current.color = cleanColor;
+        current.color2 = defaultPartnerColor(cleanColor);
+        changed = true;
+      }
+    }
+    if (changed) {
+      updateProfileUI();
+      applyColours();
+      save();
+    }
+    return changed;
+  }
+
+  function syncNodeLabel(nodeName) {
+    if (typeof nodeName !== "string" || !nodeName.trim()) return false;
+    const current = activeProfile();
+    if (current.customizedLabel) return false;
+    const clean = nodeName.trim().slice(0, 24);
+    if (current.label === clean) return false;
+    current.label = clean;
+    updateProfileUI();
+    save();
+    return true;
+  }
+
   return {
     prefs,
+    SWATCHES,
+    DEFAULT_PROFILES,
     save,
+    isLight,
+    toggleTheme,
     activeProfile,
+    setActiveProfile,
     emitVisual,
     updateProfileUI,
     applyColours,
+    applyPattern,
+    applyNodeSetup,
+    previewColor,
+    syncNodeFromState,
+    syncNodeLabel,
     isServiceHidden(key) {
       return prefs.hiddenServices.includes(key);
     },

@@ -23,9 +23,19 @@ function traceRoute(path) {
   const clean = path.split("?", 1)[0];
   if (
     clean === "chat/cancel" ||
+    clean === "client/surface" ||
+    clean === "egress/grant" ||
     clean === "models/probe" ||
     clean === "models/select" ||
+    clean === "setup/complete" ||
+    clean === "setup/chatgpt/start" ||
+    clean === "setup/chatgpt/poll" ||
     clean === "skills/run" ||
+    clean === "skills/distill" ||
+    clean === "skills/share" ||
+    clean === "workbenches/install" ||
+    clean === "workbenches/create" ||
+    clean === "workbenches/mount" ||
     clean === "session/rotate"
   ) {
     return clean;
@@ -129,6 +139,8 @@ export function link(origin, initialToken) {
               "snapshot",
               "epoch_rotated",
               "model_switched",
+              "setup_completed",
+              "config_reloaded",
             ].includes(event)
           ) {
             trace(event, {

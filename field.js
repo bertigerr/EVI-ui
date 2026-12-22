@@ -2,7 +2,7 @@
 // live chat signal ribbon, and the off-thread terrain Web Worker.
 import { $, clamp } from "./dom.js";
 import { terrain } from "./terrain.js";
-import { trace } from "./trace.js";
+import { errorContext, trace } from "./trace.js";
 
 const { sin, cos, PI, exp } = Math;
 const bell = x => exp(-x * x);
@@ -119,7 +119,7 @@ export function createField() {
   let send;
   if (dotsEl.transferControlToOffscreen && window.Worker) {
     const worker = new Worker(new URL("./terrain.js", import.meta.url), { type: "module" });
-    worker.onerror = () => trace("worker_error");
+    worker.onerror = e => trace("worker_error", errorContext(e, "WorkerError"));
     const surface = dotsEl.transferControlToOffscreen();
     worker.postMessage({ surface }, [surface]);
     send = data => worker.postMessage(data);
@@ -238,7 +238,7 @@ export function createField() {
       sendPointer(null);
     }
     if (e.pointerType === "mouse" && document.body.classList.contains("glass") && !reduce.matches) {
-      const pane = e.target.closest(".slot, .rail button, .event");
+      const pane = e.target.closest(".slot, .rail button, .event, .ob-card");
       if (pane) {
         const box = pane.getBoundingClientRect();
         pane.style.setProperty("--beam", e.clientX - box.x + "px " + (e.clientY - box.y) + "px");

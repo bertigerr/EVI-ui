@@ -6,13 +6,25 @@ import { parseWorkstationEnvelope, renderWorkstationEnvelope } from "./cards.js"
 import { createField } from "./field.js";
 import { renderMarkdown } from "./markdown.js";
 import { link, nodeOrigin } from "./node.js";
+import { createOnboarding, tryLocalBootstrap } from "./onboarding.js";
+import { ACTIVE_SPACE_SURFACE_MANIFEST } from "./surface_manifest.js";
 import { createPanels } from "./panels.js";
 import { createPrefs } from "./prefs.js";
 import { createWorkspace } from "./workspace.js";
 
+const STARTER_PROMPTS = [
+  "Introduce yourself",
+  "Save a note in my PILOT LOG",
+  "What tools do you have?",
+];
+
+const forceOnboarding = new URLSearchParams(location.search).get("onboarding") === "1";
+
 let session = null;
 let pendingRemoteConnect = null;
 let pendingDisconnectAction = null;
+let pendingConnectResolve = null;
+let onboarding = null;
 
 const thread = $("thread");
 const draft = $("draft");
@@ -23,25 +35,45 @@ const prefs = createPrefs({
   onVisualChange(visual) {
     field.update(visual);
   },
-  onProfileSelect(profile) {
-    if (!session) {
-      if (profile.url) $("address").value = profile.url;
+  onThemeChange(light) {
+    onboarding?.syncThemeButton(light);
+  },
+  onProfileRequest(targetKey, targetProfile) {
+    if (!session || !targetProfile.url || targetProfile.url === session.origin) {
+      prefs.setActiveProfile(targetKey);
+      if (!session && targetProfile.url) $("address").value = targetProfile.url;
       updateDomainLabels();
       return;
     }
-    // Switching node profile while connected offers a clean disconnect to switch nodes.
-    if (profile.url && profile.url !== session.origin) {
-      showSessionConfirm(
-        `Switch to "${profile.label}" (${profile.url})? Current session and unsent draft will be cleared.`,
-        () => {
-          reset("");
-          $("address").value = profile.url;
-          $("scope-panel").hidePopover();
-          $("token").focus();
+    // Switching node profile while connected confirms first without changing active colors/labels prematurely.
+    showSessionConfirm(
+      `Switch to "${targetProfile.label}" (${targetProfile.url})? Current session, unsent draft, and open Explorer folder will be cleared.`,
+      async () => {
+        prefs.setActiveProfile(targetKey);
+        reset("");
+        workspace.resetExplorer();
+        $("address").value = targetProfile.url;
+        $("scope-panel").hidePopover();
+        const boot = await tryLocalBootstrap(targetKey);
+        if (boot) {
+          const res = await connectNode(boot.origin, boot.token, { silent: true });
+          if (res.ok) {
+            if (onboarding?.shouldRequireOnboarding(res.setup)) {
+              onboarding.show("node");
+            } else {
+              onboarding?.hide();
+            }
+            return;
+          }
         }
-      );
-    }
-    updateDomainLabels();
+        const cmdHint = targetKey === "work" ? "evi --work up --ui" : "evi up --ui";
+        onboarding?.show("connect", {
+          url: targetProfile.url,
+          note: `Start the ${targetProfile.label} node with \`${cmdHint}\`, or connect manually below.`,
+          noteKind: "warn",
+        });
+      }
+    );
   },
 });
 
@@ -64,10 +96,20 @@ const panels = createPanels({
   onRefreshAll: () => {
     if (session?.online) {
       refreshLive(session);
+      updateRead(session, "state", fresh => {
+        session.state = { ...session.state, ...fresh };
+        controls();
+        renderActivity(session);
+      });
       updateRead(session, "memory", renderMemory);
       updateRead(session, "skills", data => {
         session.skills = data;
         panels.renderArtefactsDrawer();
+        panels.renderWorkbenchesDrawer();
+        panels.renderMonitor();
+      });
+      updateRead(session, "workbenches", data => {
+        session.workbenches = Array.isArray(data?.workbenches) ? data.workbenches : [];
         panels.renderWorkbenchesDrawer();
         panels.renderMonitor();
       });
@@ -127,6 +169,21 @@ function follow() {
   thread.scrollTop = thread.scrollHeight;
 }
 
+function currentEntityName(s = session) {
+  return (s?.state?.entity_name || s?.setup?.entity_name || "").trim() || "EVI";
+}
+
+function currentOperatorName(s = session) {
+  return (s?.state?.operator_name || s?.setup?.operator_name || "").trim() || "You";
+}
+
+function resolvePendingConnect(result) {
+  if (!pendingConnectResolve) return;
+  const resolve = pendingConnectResolve;
+  pendingConnectResolve = null;
+  resolve(result);
+}
+
 function controls() {
   const s = session;
   const online = Boolean(s?.online);
@@ -167,7 +224,7 @@ function controls() {
   // Composer & spaces
   document.body.classList.toggle("thinking", busy);
   draft.disabled = !state;
-  draft.placeholder = state ? "Ask EVI…" : "Link a node to chat…";
+  draft.placeholder = state ? `Ask ${currentEntityName(s)}…` : "Link a node to chat…";
   $("send").disabled = !online || Boolean(s.sending || s.stopping || (!busy && s.pending));
   $("send").querySelector("use").setAttribute("href", busy ? "#stop" : "#send-arrow");
   $("send").title = busy ? "Stop active turn on this node" : "Send";
@@ -452,12 +509,51 @@ function buildWorkDetails(
 }
 
 function heading(role, channel, ts) {
-  const name = role === "user" ? "You" : role === "assistant" ? "EVI //" : "System";
+  const name =
+    role === "user"
+      ? currentOperatorName()
+      : role === "assistant"
+        ? currentEntityName() + " //"
+        : "System";
   const row = el("div", null, "who");
   row.append(el("span", name));
   if (channel === "telegram") row.append(el("span", "Telegram", "channel-tag"));
   if (ts) row.append(el("time", formatTime(ts)));
   return row;
+}
+
+function renderEmptyChatWelcome(s) {
+  const entity = currentEntityName(s);
+  const operator = currentOperatorName(s);
+  const box = el("div", null, "chat-welcome");
+
+  const eyebrow = el("div", null, "domain caps");
+  const mark = el("span", null, "mark");
+  mark.append(el("i"), el("i"), el("i"), el("i"));
+  eyebrow.append(mark, el("span", `${entity} // Ready`));
+
+  const greeting =
+    operator && operator !== "You"
+      ? `Hello, ${operator}. ${entity} is ready.`
+      : `${entity} is ready.`;
+  const lead = el("p", greeting, "chat-welcome-lead");
+  const sub = el("p", "Choose a starter prompt or type below to begin.", "caption");
+
+  const chips = el("div", null, "starter-chips");
+  for (const text of STARTER_PROMPTS) {
+    const chip = el("button", text, "starter-chip");
+    chip.type = "button";
+    chip.onclick = () => {
+      if (!session?.online || session.turn || session.sending) return;
+      draft.value = text;
+      draft.focus();
+      $("composer").requestSubmit();
+    };
+    chips.append(chip);
+  }
+
+  box.append(eyebrow, lead, sub, chips);
+  return box;
 }
 
 function clearPending(s) {
@@ -494,7 +590,8 @@ function startReply(s, data) {
   const startedAt = performance.now();
   const article = el("article", null, "message assistant");
   const who = el("div", null, "who transmitting");
-  who.append(el("span", data.channel === "telegram" ? "EVI · Telegram" : "EVI"));
+  const entity = currentEntityName(s);
+  who.append(el("span", data.channel === "telegram" ? `${entity} · Telegram` : entity));
   const signal = el("canvas");
   signal.width = 256;
   signal.height = 128;
@@ -557,8 +654,21 @@ async function fetchHistory(s) {
     if (session !== s || gen !== s.historyVersion) return;
     const bottom = atEnd();
     const nodes = [];
+    let hasConversation = false;
     for (const msg of messages) {
       const isUser = msg.role === "user";
+      const isAssistant = msg.role === "assistant";
+      if (isUser || isAssistant) hasConversation = true;
+      // Hide the internal first-run setup receipt from the chat thread so onboarding lands cleanly.
+      if (
+        !isUser &&
+        !isAssistant &&
+        msg.channel === "kernel" &&
+        typeof msg.text === "string" &&
+        msg.text.startsWith("[P0 interrupt] Setup applied")
+      ) {
+        continue;
+      }
       const art = el("article", null, isUser ? "message you" : "message assistant");
       art.append(heading(msg.role, msg.channel, msg.ts));
       if (!isUser) {
@@ -579,7 +689,7 @@ async function fetchHistory(s) {
     for (const key of Array.from(s.tools.keys())) {
       if (!messages.some(m => m.event_id === key) && key !== s.turn?.id) s.tools.delete(key);
     }
-    if (!nodes.length && !s.turn && !s.pending) nodes.push(caption("Start a conversation."));
+    if (!hasConversation && !s.turn && !s.pending) nodes.push(renderEmptyChatWelcome(s));
     $("history").replaceChildren(...nodes);
     if (bottom) follow();
     controls();
@@ -615,8 +725,13 @@ function refreshLive(s) {
 
 function handleError(s, err) {
   if (s !== session) return;
-  if (err.status === 401 || err.status === 403) reset(err.message);
-  else notice(err.message);
+  if (err.status === 401 || err.status === 403) {
+    const hadConnect = Boolean(pendingConnectResolve);
+    reset(err.message);
+    if (!hadConnect) onboarding?.show("connect", { note: err.message, noteKind: "err" });
+  } else {
+    notice(err.message);
+  }
 }
 
 function onEvent(s, name, data) {
@@ -633,6 +748,7 @@ function onEvent(s, name, data) {
       s.state = data;
       s.online = true;
       s.delay = 1000;
+      prefs.syncNodeFromState(data, s.origin);
       if (resumed) {
         if (first) workspace.setLinked(true);
         $("history").replaceChildren(caption("Loading…"));
@@ -659,12 +775,34 @@ function onEvent(s, name, data) {
           panels.renderWorkbenchesDrawer();
           panels.renderMonitor();
         });
+        updateRead(s, "workbenches", value => {
+          s.workbenches = Array.isArray(value?.workbenches) ? value.workbenches : [];
+          panels.renderWorkbenchesDrawer();
+          panels.renderMonitor();
+        });
+        s.api("client/surface", ACTIVE_SPACE_SURFACE_MANIFEST).catch(() => {});
         if (first) {
+          s.api("setup")
+            .then(setupData => {
+              if (session !== s) return;
+              s.setup = setupData;
+              prefs.syncNodeFromState(setupData, s.origin);
+              onboarding?.hydrateFromSetup(setupData);
+              if ($("history").querySelector(".chat-welcome")) {
+                $("history").replaceChildren(renderEmptyChatWelcome(s));
+              }
+              controls();
+              resolvePendingConnect({ ok: true, setup: setupData });
+            })
+            .catch(() => {
+              if (session !== s) return;
+              resolvePendingConnect({ ok: true, setup: null });
+            });
           controls();
           s.poll = setInterval(() => {
             if (s.online && !document.hidden) refreshLive(s);
           }, 15000);
-          if (draft.getClientRects().length) draft.focus();
+          if (!onboarding?.isActive() && draft.getClientRects().length) draft.focus();
         }
       }
       renderActivity(s);
@@ -724,6 +862,19 @@ function onEvent(s, name, data) {
       updateRead(s, "models", value => {
         s.models = value;
         panels.renderModels();
+        panels.renderMonitor();
+      });
+      break;
+    case "config_reloaded":
+      updateRead(s, "skills", value => {
+        s.skills = value;
+        panels.renderArtefactsDrawer();
+        panels.renderWorkbenchesDrawer();
+        panels.renderMonitor();
+      });
+      updateRead(s, "workbenches", value => {
+        s.workbenches = Array.isArray(value?.workbenches) ? value.workbenches : [];
+        panels.renderWorkbenchesDrawer();
         panels.renderMonitor();
       });
       break;
@@ -809,6 +960,12 @@ function onEvent(s, name, data) {
       fetchHistory(s);
       refreshLive(s);
       updateRead(s, "memory", renderMemory);
+      updateRead(s, "skills", value => {
+        s.skills = value;
+        panels.renderArtefactsDrawer();
+        panels.renderWorkbenchesDrawer();
+        panels.renderMonitor();
+      });
       break;
     }
   }
@@ -823,11 +980,13 @@ async function subscribe(s) {
   } catch (err) {
     if (s !== session) return;
     if (!s.state || [401, 403].includes(err.status)) {
-      reset(
+      const reason =
         err instanceof TypeError
           ? "Cannot reach the node. Check the URL and start EVI with `evi up --ui`."
-          : err.message
-      );
+          : err.message;
+      const hadConnect = Boolean(pendingConnectResolve);
+      reset(reason);
+      if (!hadConnect) onboarding?.show("connect", { note: reason, noteKind: "err" });
       return;
     }
     s.online = false;
@@ -847,6 +1006,7 @@ function reset(reason = "") {
     session.close();
   }
   session = null;
+  resolvePendingConnect({ ok: false, reason });
   hideRemoteTrust();
   hideSessionConfirm();
   field.setSortieRunning(false);
@@ -911,24 +1071,35 @@ $("connect").onsubmit = event => {
   }
 };
 
+function connectNode(origin, token) {
+  if (session) reset("");
+  const parsed = new URL(origin);
+  const local = ["localhost", "127.0.0.1"].includes(parsed.hostname);
+  const label = local && parsed.port ? "Local :" + parsed.port : parsed.host;
+  $("address").value = origin;
+  return new Promise(resolve => {
+    pendingConnectResolve = resolve;
+    startSession(origin, token, label);
+  });
+}
+
 $("leave").onclick = () => {
   if (!session) {
     $("scope-panel").hidePopover();
-    workspace.select(null);
-    $("token").focus();
+    onboarding?.show("connect");
     return;
   }
   if (draft.value.trim()) {
     showSessionConfirm("Disconnect and discard your unsent chat draft?", () => {
       $("scope-panel").hidePopover();
       reset("");
-      $("token").focus();
+      onboarding?.show("splash");
     });
     return;
   }
   $("scope-panel").hidePopover();
   reset("");
-  $("token").focus();
+  onboarding?.show("splash");
 };
 
 $("rotate-token").onclick = () => {
@@ -939,7 +1110,9 @@ $("rotate-token").onclick = () => {
     try {
       const res = await s.api("session/rotate", {});
       $("scope-panel").hidePopover();
-      reset("Session token rotated. Read the new token from: " + (res.token_path || "runtime/ui.token"));
+      const note = "Session token rotated. Read the new token from: " + (res.token_path || "runtime/ui.token");
+      reset(note);
+      onboarding?.show("connect", { note, noteKind: "warn" });
     } catch (err) {
       handleError(s, err);
     }
@@ -973,9 +1146,10 @@ $("composer").onsubmit = async event => {
         notice("No active turn to stop.");
       }
     } else {
-      const result = await s.api("chat", { text });
+      const result = await s.api("chat", { text, surface: ACTIVE_SPACE_SURFACE_MANIFEST.client_id });
       if (s !== session) return;
       draft.value = "";
+      $("history").querySelector(".chat-welcome")?.remove();
       if (s.completed !== result.event_id && s.online) {
         s.pending = result.event_id;
         const art = el("article", null, "message you");
@@ -1010,7 +1184,10 @@ thread.addEventListener("scroll", () => {
   if (session?.turn) field.syncAnchors();
 }, { passive: true });
 
-addEventListener("pagehide", () => reset());
+addEventListener("pagehide", () => {
+  onboarding?.teardown();
+  reset();
+});
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && session?.online) refreshLive(session);
 });
@@ -1025,4 +1202,88 @@ if (supplied) {
   $("address").value = prefs.activeProfile().url;
 }
 
-reset();
+onboarding = createOnboarding({
+  prefs,
+  field,
+  getSession: () => session,
+  connectNode,
+  forceOnboarding,
+  initialNodeUrl: $("address").value,
+  onExitToActiveSpace() {
+    controls();
+    requestAnimationFrame(() => {
+      if (!draft.disabled && draft.getClientRects().length) draft.focus();
+    });
+  },
+  async onComplete({ operator_name, node_name, node_profile, node_accent, entity_name, provider, model }) {
+    const s = session;
+    if (!s) return;
+    if (s.state) {
+      Object.assign(s.state, { operator_name, node_name, node_profile, node_accent, entity_name, provider, model });
+    }
+    s.setup = {
+      ...(s.setup || {}),
+      onboarding_needed: false,
+      connected: true,
+      operator_name,
+      node_name,
+      node_profile,
+      node_accent,
+      entity_name,
+      provider,
+      model,
+    };
+    workspace.openSpace("Chat");
+    controls();
+    if (s.online) {
+      updateRead(s, "state", fresh => {
+        s.state = { ...s.state, ...fresh };
+        controls();
+        renderActivity(s);
+      });
+      updateRead(s, "memory", renderMemory);
+      updateRead(s, "models", value => {
+        s.models = value;
+        panels.renderModels();
+        panels.renderMonitor();
+      });
+      refreshLive(s);
+      await fetchHistory(s);
+    }
+    requestAnimationFrame(() => {
+      if (!draft.disabled) draft.focus();
+    });
+  },
+});
+
+async function boot() {
+  reset();
+  const revealFallback = setTimeout(() => onboarding.setBootDone(), 350);
+  const bootTask = (async () => {
+    try {
+      const creds = await tryLocalBootstrap();
+      if (!creds) {
+        onboarding.setBootDone();
+        return;
+      }
+      const res = await connectNode(creds.origin, creds.token);
+      if (!res.ok) {
+        onboarding.setBootDone();
+        return;
+      }
+      if (onboarding.shouldRequireOnboarding(res.setup)) {
+        onboarding.setBootDone();
+      } else {
+        onboarding.hide();
+        requestAnimationFrame(() => {
+          if (!draft.disabled && draft.getClientRects().length) draft.focus();
+        });
+      }
+    } finally {
+      clearTimeout(revealFallback);
+    }
+  })();
+  onboarding.setBootPromise(bootTask);
+}
+
+boot();

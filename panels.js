@@ -609,6 +609,186 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
     }
   }
 
+  async function openStagedSkillTab(wbId, slug) {
+    const s = getSession();
+    if (!s?.online) return;
+    const ref = `${wbId}/${slug}`;
+    try {
+      let detail = await s.api(`skills/staged/${encodeURIComponent(wbId)}/${encodeURIComponent(slug)}`);
+      workspace.openDocument("staged:" + ref, "Quarantine · " + ref, host => {
+        const render = () => {
+          host.replaceChildren();
+          const audit = detail.audit || {};
+          const caps = Array.isArray(audit.capabilities) ? audit.capabilities : [];
+          const smokePassed = Boolean(detail.smoke_passed);
+
+          host.append(el("h3", "Quarantined skill · " + ref));
+          const meta = el("div", null, "reader-meta");
+          meta.append(
+            el("span", smokePassed ? "Smoke: Passed" : "Smoke: Untested", smokePassed ? "pill ok" : "pill warn"),
+            el("span", detail.existing_installed ? "Updates existing skill" : "New skill", "pill")
+          );
+          host.append(meta);
+
+          // Layer 1: AST Capability badges
+          const capRow = el("div", null, "skill-cap-row");
+          if (!caps.length) {
+            capRow.append(el("span", "Offline stdlib-only", "pill ok"));
+          } else {
+            for (const c of caps) {
+              capRow.append(el("span", "Capability: " + c, "pill warn"));
+            }
+          }
+          host.append(capRow);
+
+          // Layer 2: File & diff inspector tabs
+          const files = detail.files || {};
+          const fileKeys = Object.keys(files);
+          const diffs = detail.diffs || {};
+          const diffKeys = Object.keys(diffs);
+          const views = [
+            ...fileKeys.map(k => ({ id: "file:" + k, label: k, text: files[k] || "" })),
+            ...diffKeys.map(k => ({ id: "diff:" + k, label: "Diff · " + k, text: diffs[k] || "" })),
+          ];
+          if (views.length) {
+            let activeView = views[0].id;
+            const tabRow = el("div", null, "wb-subtabs");
+            const pre = el("pre", views[0].text);
+            const paintTabs = () => {
+              tabRow.replaceChildren();
+              for (const v of views) {
+                const btn = el("button", v.label, "wb-subtab");
+                btn.type = "button";
+                btn.setAttribute("aria-selected", String(v.id === activeView));
+                btn.onclick = () => {
+                  activeView = v.id;
+                  pre.textContent = v.text;
+                  paintTabs();
+                };
+                tabRow.append(btn);
+              }
+            };
+            paintTabs();
+            host.append(tabRow, pre);
+          }
+
+          // Smoke test output area
+          const smokeBox = el("div");
+          const statusNote = el("p", "", "status-note");
+
+          // Layer 3: Anti-Blind-Approve footer (never autofocus Approve)
+          const footer = el("div", null, "wb-card");
+          footer.append(el("h4", "Review & promote"));
+
+          const brokerRow = el("label", null, "ob-keep-toggle");
+          const brokerBox = el("input");
+          brokerBox.type = "checkbox";
+          brokerBox.disabled = !smokePassed;
+          brokerRow.append(
+            brokerBox,
+            el(
+              "span",
+              smokePassed
+                ? "Grant broker access (network + .creds) on approve"
+                : "Grant broker access (run offline smoke test first)"
+            )
+          );
+
+          const btnRow = el("div", null, "inline-actions");
+          const testBtn = el("button", "Run smoke test (bwrap)", "action");
+          testBtn.type = "button";
+          const rejectBtn = el("button", "Reject", "action danger");
+          rejectBtn.type = "button";
+          const approveBtn = el("button", "Approve (offline sandbox)", "action accent");
+          approveBtn.type = "button";
+
+          brokerBox.onchange = () => {
+            approveBtn.textContent = brokerBox.checked
+              ? "Approve & Grant Broker"
+              : "Approve (offline sandbox)";
+          };
+
+          testBtn.onclick = async () => {
+            const sess = getSession();
+            if (!sess?.online) return;
+            testBtn.disabled = true;
+            testBtn.textContent = "Testing in bwrap…";
+            statusNote.textContent = "";
+            smokeBox.replaceChildren(caption("Running offline smoke.json test cases inside bubblewrap…"));
+            try {
+              const res = await sess.api(
+                `skills/staged/${encodeURIComponent(wbId)}/${encodeURIComponent(slug)}/test`,
+                {}
+              );
+              detail = await sess.api(`skills/staged/${encodeURIComponent(wbId)}/${encodeURIComponent(slug)}`);
+              render();
+              const targetNote = host.querySelector(".status-note");
+              if (targetNote) {
+                targetNote.className = "status-note " + (res.passed ? "ok" : "err");
+                targetNote.textContent = res.passed
+                  ? `Smoke tests passed (${(res.cases || []).length} case(s)). Ready to approve.`
+                  : "Smoke tests failed. Inspect output below before approving.";
+              }
+              host.append(el("pre", JSON.stringify(res.cases || res, null, 2)));
+            } catch (err) {
+              testBtn.disabled = false;
+              testBtn.textContent = "Run smoke test (bwrap)";
+              statusNote.className = "status-note err";
+              statusNote.textContent = err.message;
+              smokeBox.replaceChildren();
+            }
+          };
+
+          approveBtn.onclick = async () => {
+            const sess = getSession();
+            if (!sess?.online) return;
+            approveBtn.disabled = rejectBtn.disabled = testBtn.disabled = true;
+            try {
+              const wantBroker = brokerBox.checked;
+              await sess.api(
+                `skills/staged/${encodeURIComponent(wbId)}/${encodeURIComponent(slug)}/approve`,
+                wantBroker ? { broker: true, confirm_broker: true } : { broker: false }
+              );
+              notice(`Approved skill: ${ref}` + (wantBroker ? " (broker enabled)" : ""));
+              workspace.closeTab("staged:" + ref);
+              onRefreshAll();
+            } catch (err) {
+              approveBtn.disabled = rejectBtn.disabled = testBtn.disabled = false;
+              statusNote.className = "status-note err";
+              statusNote.textContent = err.message;
+            }
+          };
+
+          rejectBtn.onclick = async () => {
+            const sess = getSession();
+            if (!sess?.online) return;
+            approveBtn.disabled = rejectBtn.disabled = testBtn.disabled = true;
+            try {
+              await sess.api(
+                `skills/staged/${encodeURIComponent(wbId)}/${encodeURIComponent(slug)}/reject`,
+                {}
+              );
+              notice("Rejected staged skill: " + ref);
+              workspace.closeTab("staged:" + ref);
+              onRefreshAll();
+            } catch (err) {
+              approveBtn.disabled = rejectBtn.disabled = testBtn.disabled = false;
+              statusNote.className = "status-note err";
+              statusNote.textContent = err.message;
+            }
+          };
+
+          btnRow.append(testBtn, rejectBtn, approveBtn);
+          footer.append(brokerRow, btnRow, statusNote);
+          host.append(smokeBox, footer);
+        };
+        render();
+      });
+    } catch (err) {
+      onError(s, err);
+    }
+  }
+
   function renderArtefactsDrawer() {
     const host = $("artefacts-list");
     const s = getSession();
@@ -632,130 +812,727 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
     if (staged.length) {
       host.append(el("div", "Staged skills (quarantine)", "section-subhead"));
       for (const sk of staged) {
-        const note = [sk.workbench || "global", sk.has_script ? "script" : "md-only", sk.has_smoke ? "smoke" : ""]
+        const note = [
+          sk.workbench || "global",
+          sk.smoke_passed ? "smoke ok" : "untested",
+          sk.has_script ? "script" : "md-only",
+        ]
           .filter(Boolean)
           .join(" · ");
         host.append(
           fileRowButton(sk.ref || sk.skill, note, () => {
-            workspace.openDocument("staged:" + (sk.ref || sk.skill), "Staged · " + (sk.ref || sk.skill), [
-              el("p", "Quarantined staged skill awaiting review via CLI (`evi skill approve`)."),
-              el("pre", JSON.stringify(sk, null, 2)),
-            ]);
+            openStagedSkillTab(sk.workbench, sk.skill);
           })
         );
       }
     }
   }
 
-  // ---- Workbenches drawer + deterministic Skill Runner ----
-  function openWorkbenchTab(wbName) {
-    workspace.openDocument("wb:" + wbName, "Workbench · " + wbName, host => {
-      const s = getSession();
-      const skills = (s?.skills?.installed || []).filter(sk => sk.workbench === wbName);
-      host.append(el("h3", "Workbench · " + wbName));
-      host.append(el("p", "Run installed deterministic workbench skills directly (~0 LLM tokens, scrubbed output).", "caption"));
-
-      if (!skills.length) {
-        host.append(caption("No installed skills listed for this workbench."));
-        return;
-      }
-
-      const form = el("form", null, "skill-runner");
-      const skillSel = el("select");
-      for (const sk of skills) {
-        skillSel.add(new Option(sk.name + (sk.broker ? " · broker" : " · sandbox"), sk.name));
-      }
-      const mounts = s?.state?.mounts || [];
-      const targetSel = el("select");
-      targetSel.add(new Option(`(same: ${wbName})`, ""));
-      for (const m of mounts) {
-        if (m !== wbName) targetSel.add(new Option(m, m));
-      }
-      const argsInput = el("input");
-      argsInput.type = "text";
-      argsInput.placeholder = 'Optional args (e.g. status or search "query")';
-      const runBtn = el("button", "Run skill", "action accent");
-      runBtn.type = "submit";
-      const outWrap = el("div");
-
-      form.append(
-        el("label", "Skill"),
-        skillSel,
-        ...(mounts.length > 1 ? [el("label", "Target workbench (optional)"), targetSel] : []),
-        el("label", "Arguments"),
-        argsInput,
-        runBtn
-      );
-
-      form.onsubmit = async e => {
-        e.preventDefault();
+  function renderPendingBrokersBox(parent, wbId, pendingBrokers, onUpdated) {
+    if (!Array.isArray(pendingBrokers) || !pendingBrokers.length) return;
+    const box = el("div", null, "wb-card");
+    box.append(
+      el("h4", "Pending broker permissions (network / .creds)"),
+      el(
+        "p",
+        "New or newly mounted broker skills never receive network or credential access automatically. Review and approve explicitly:",
+        "caption"
+      )
+    );
+    const status = el("p", "", "status-note");
+    for (const ref of pendingBrokers) {
+      const slug = ref.includes("/") ? ref.split("/", 2)[1] : ref;
+      const row = el("div", null, "wb-broker-row");
+      row.append(el("code", ref));
+      const btn = el("button", "Approve broker", "action");
+      btn.type = "button";
+      btn.onclick = async () => {
         const sess = getSession();
         if (!sess?.online) return;
-        const skill = skillSel.value;
-        const rawArgs = argsInput.value.trim();
-        // Split quoted or whitespace-separated args safely
-        const args = rawArgs ? (rawArgs.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(a => a.replace(/^['"]|['"]$/g, "")) : [];
-        const reqBody = { workbench: wbName, skill, args };
-        if (targetSel.value) reqBody.target_workbench = targetSel.value;
-        runBtn.disabled = true;
-        runBtn.textContent = "Running…";
-        outWrap.replaceChildren(caption("Executing " + wbName + "/" + skill + "…"));
+        btn.disabled = true;
         try {
-          const res = await sess.api("skills/run", reqBody);
-          outWrap.replaceChildren();
-          const meta = el("div", null, "reader-meta");
+          await sess.api(`workbenches/${encodeURIComponent(wbId)}/approve-brokers`, { skills: [slug] });
+          notice("Approved broker skill: " + ref);
+          onRefreshAll();
+          onUpdated?.();
+        } catch (err) {
+          btn.disabled = false;
+          status.className = "status-note err";
+          status.textContent = err.message;
+        }
+      };
+      row.append(btn);
+      box.append(row);
+    }
+    if (pendingBrokers.length > 1) {
+      const allBtn = el("button", `Approve all ${pendingBrokers.length} declared brokers`, "action accent");
+      allBtn.type = "button";
+      allBtn.onclick = async () => {
+        const sess = getSession();
+        if (!sess?.online) return;
+        allBtn.disabled = true;
+        try {
+          await sess.api(`workbenches/${encodeURIComponent(wbId)}/approve-brokers`, {});
+          notice(`Approved ${pendingBrokers.length} broker skills for ${wbId}`);
+          onRefreshAll();
+          onUpdated?.();
+        } catch (err) {
+          allBtn.disabled = false;
+          status.className = "status-note err";
+          status.textContent = err.message;
+        }
+      };
+      box.append(allBtn);
+    }
+    box.append(status);
+    parent.append(box);
+  }
+
+  function renderCopyCmd(parent, commandText) {
+    const row = el("div", null, "copy-cmd-row");
+    row.append(el("code", commandText));
+    const copyBtn = el("button", "Copy", "action");
+    copyBtn.type = "button";
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(commandText);
+        notice("Copied command to clipboard.");
+      } catch {
+        notice("Select and copy the command manually.");
+      }
+    };
+    row.append(copyBtn);
+    parent.append(row);
+  }
+
+  // ---- Add Workbench Hub (Install Team Git / Create Local Toolbox / Mount Folder) ----
+  function openAddWorkbenchTab() {
+    workspace.openDocument("wb:add", "Add workbench", host => {
+      let mode = "git";
+      const render = () => {
+        host.replaceChildren();
+        host.append(
+          el("h3", "Add workbench"),
+          el(
+            "p",
+            "Install a team tool repository from Git, create a personal local toolbox, or mount an existing folder.",
+            "caption"
+          )
+        );
+        const tabs = el("div", null, "wb-subtabs");
+        for (const [id, label] of [
+          ["git", "Install from Git (Team)"],
+          ["create", "Create local toolbox"],
+          ["mount", "Mount existing folder"],
+        ]) {
+          const btn = el("button", label, "wb-subtab");
+          btn.type = "button";
+          btn.setAttribute("aria-selected", String(mode === id));
+          btn.onclick = () => {
+            mode = id;
+            render();
+          };
+          tabs.append(btn);
+        }
+        host.append(tabs);
+
+        const card = el("form", null, "wb-card");
+        card.autocomplete = "off";
+        const out = el("div");
+        const status = el("p", "", "status-note");
+
+        if (mode === "git") {
+          card.append(
+            el("h4", "Install team workbench from Git"),
+            el(
+              "p",
+              "Clones using your local Git credentials (SSH/HTTPS/VPN), validates AST & offline bwrap tests, and mounts without silently granting broker permissions.",
+              "caption"
+            )
+          );
+          const urlIn = el("input");
+          urlIn.type = "text";
+          urlIn.required = true;
+          urlIn.spellcheck = false;
+          urlIn.placeholder = "git@git.corp.internal:team/evi-corp-tools.git or https://...";
+          const slugIn = el("input");
+          slugIn.type = "text";
+          slugIn.maxLength = 48;
+          slugIn.placeholder = "Optional folder slug (auto-detected from repo URL)";
+          const submit = el("button", "Install & validate", "action accent");
+          submit.type = "submit";
+          card.append(el("label", "Git repository URL"), urlIn, el("label", "Folder name (optional)"), slugIn, submit, status);
+          card.onsubmit = async e => {
+            e.preventDefault();
+            const sess = getSession();
+            if (!sess?.online) return;
+            submit.disabled = true;
+            submit.textContent = "Cloning & validating…";
+            status.textContent = "";
+            out.replaceChildren();
+            try {
+              const res = await sess.api("workbenches/install", {
+                git_url: urlIn.value.trim(),
+                id: slugIn.value.trim(),
+              });
+              status.className = "status-note ok";
+              status.textContent = `Installed and mounted "${res.id}" (${res.path}).`;
+              onRefreshAll();
+              if (res.check) {
+                const ok = Boolean(res.check.ok);
+                out.append(
+                  el(
+                    "p",
+                    ok
+                      ? `Validation passed (${(res.check.skills || []).length} skill(s) checked).`
+                      : `Validation warnings/errors: ${(res.check.errors || []).join("; ")}`,
+                    "status-note " + (ok ? "ok" : "warn")
+                  )
+                );
+              }
+              renderPendingBrokersBox(out, res.id, res.pending_brokers, () => openWorkbenchTab(res.id));
+              const openBtn = el("button", `Open ${res.id}`, "action");
+              openBtn.type = "button";
+              openBtn.onclick = () => openWorkbenchTab(res.id);
+              out.append(openBtn);
+            } catch (err) {
+              status.className = "status-note err";
+              status.textContent = err.message;
+            } finally {
+              submit.disabled = false;
+              submit.textContent = "Install & validate";
+            }
+          };
+        } else if (mode === "create") {
+          card.append(
+            el("h4", "Create a new local toolbox"),
+            el(
+              "p",
+              "Creates ~/evi-workbenches/<id> with workbench.toml and evi_tool.py Micro-SDK, ready for building and testing tools.",
+              "caption"
+            )
+          );
+          const idIn = el("input");
+          idIn.type = "text";
+          idIn.required = true;
+          idIn.maxLength = 48;
+          idIn.placeholder = "e.g. my-tools";
+          const nameIn = el("input");
+          nameIn.type = "text";
+          nameIn.maxLength = 64;
+          nameIn.placeholder = "Display name (e.g. My Work Tools)";
+          const roleSel = el("select");
+          roleSel.add(new Option("Toolbox (for reusable skills & connectors)", "toolbox"));
+          roleSel.add(new Option("Project (code / docs repository)", "project"));
+          const submit = el("button", "Create & mount", "action accent");
+          submit.type = "submit";
+          card.append(
+            el("label", "Workbench ID"),
+            idIn,
+            el("label", "Display name (optional)"),
+            nameIn,
+            el("label", "Role"),
+            roleSel,
+            submit,
+            status
+          );
+          card.onsubmit = async e => {
+            e.preventDefault();
+            const sess = getSession();
+            if (!sess?.online) return;
+            submit.disabled = true;
+            submit.textContent = "Creating…";
+            status.textContent = "";
+            try {
+              const res = await sess.api("workbenches/create", {
+                id: idIn.value.trim(),
+                name: nameIn.value.trim(),
+                role: roleSel.value,
+                with_sdk: true,
+              });
+              notice(`Created and mounted workbench: ${res.id}`);
+              onRefreshAll();
+              openWorkbenchTab(res.id);
+            } catch (err) {
+              status.className = "status-note err";
+              status.textContent = err.message;
+              submit.disabled = false;
+              submit.textContent = "Create & mount";
+            }
+          };
+        } else {
+          card.append(
+            el("h4", "Mount existing local folder"),
+            el("p", "Mount a local directory containing workbench.toml into this node.", "caption")
+          );
+          const pathIn = el("input");
+          pathIn.type = "text";
+          pathIn.required = true;
+          pathIn.spellcheck = false;
+          pathIn.placeholder = "~/work/corp-tools";
+          const submit = el("button", "Mount workbench", "action accent");
+          submit.type = "submit";
+          card.append(el("label", "Local directory path"), pathIn, submit, status);
+          card.onsubmit = async e => {
+            e.preventDefault();
+            const sess = getSession();
+            if (!sess?.online) return;
+            submit.disabled = true;
+            submit.textContent = "Mounting…";
+            status.textContent = "";
+            out.replaceChildren();
+            try {
+              const res = await sess.api("workbenches/mount", { path: pathIn.value.trim() });
+              status.className = "status-note ok";
+              status.textContent = `Mounted "${res.id}" (${res.path}).`;
+              onRefreshAll();
+              renderPendingBrokersBox(out, res.id, res.pending_brokers, () => openWorkbenchTab(res.id));
+              const openBtn = el("button", `Open ${res.id}`, "action");
+              openBtn.type = "button";
+              openBtn.onclick = () => openWorkbenchTab(res.id);
+              out.append(openBtn);
+            } catch (err) {
+              status.className = "status-note err";
+              status.textContent = err.message;
+            } finally {
+              submit.disabled = false;
+              submit.textContent = "Mount workbench";
+            }
+          };
+        }
+        host.append(card, out);
+      };
+      render();
+    });
+  }
+
+  // ---- Workbenches Hub (Run tool / Create tool / Team sync & Share) ----
+  function openWorkbenchTab(wbName, initialSection = "run") {
+    workspace.openDocument("wb:" + wbName, "Workbench · " + wbName, host => {
+      let section = initialSection;
+
+      const render = () => {
+        const s = getSession();
+        const wbInfo = (s?.workbenches || []).find(w => w.id === wbName) || null;
+        const wbSkills = (s?.skills?.installed || []).filter(sk => sk.workbench === wbName);
+
+        host.replaceChildren();
+        host.append(el("h3", "Workbench · " + (wbInfo?.name || wbName)));
+
+        const meta = el("div", null, "reader-meta");
+        meta.append(
+          el("span", wbInfo?.role || "workbench", "pill"),
+          el("span", `${wbSkills.length} ${wbSkills.length === 1 ? "tool" : "tools"}`, "pill")
+        );
+        if (wbInfo?.is_git) {
           meta.append(
             el(
               "span",
-              res.signal ? "Signal (exit " + res.exit_code + ")" : res.ok ? "Exit 0" : "Exit " + res.exit_code,
-              res.signal ? "pill warn" : res.ok ? "pill ok" : "pill err"
-            ),
-            el("span", res.broker ? "Brokered" : "Sandboxed", "pill"),
-            el("span", (res.duration_ms ?? 0) + " ms", "pill")
+              `Git · ${wbInfo.git_branch || "HEAD"}${wbInfo.git_dirty ? " (dirty)" : ""}`,
+              wbInfo.git_dirty ? "pill warn" : "pill ok"
+            )
           );
-          outWrap.append(meta);
-          if (Array.isArray(res.artifacts) && res.artifacts.length) {
-            const artRow = el("div", null, "inline-actions");
-            for (const art of res.artifacts) {
-              const dl = el("button", `Download ${art.name} (${art.size} B)`, "action");
-              dl.type = "button";
-              dl.onclick = async () => {
-                try {
-                  const { blob } = await sess.apiBlob("artifacts/" + encodeURIComponent(art.id));
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = art.name || art.id;
-                  a.click();
-                  setTimeout(() => URL.revokeObjectURL(url), 1000);
-                } catch (err) {
-                  notice("Download failed: " + err.message);
-                }
-              };
-              artRow.append(dl);
-            }
-            outWrap.append(artRow);
-          }
-          const env = res.json?.schema === "evi.workstation.v1" ? res.json : parseWorkstationEnvelope(res.output);
-          if (env) {
-            if (skill === "workstation" && args[0] === "status") {
-              workstationStatus = env;
-              renderMonitor();
-            }
-            outWrap.append(renderWorkstationEnvelope(env));
-          } else {
-            outWrap.append(el("pre", res.output || "(no output)"));
-          }
-        } catch (err) {
-          outWrap.replaceChildren(el("p", err.message, "status-note err"));
-          onError(sess, err);
-        } finally {
-          runBtn.disabled = false;
-          runBtn.textContent = "Run skill";
         }
+        if (wbInfo?.pending_brokers?.length) {
+          meta.append(el("span", `${wbInfo.pending_brokers.length} broker approval(s) pending`, "pill warn"));
+        }
+        host.append(meta);
+
+        const tabs = el("div", null, "wb-subtabs");
+        for (const [id, label] of [
+          ["run", "Run tool"],
+          ["create", "Create tool"],
+          ["team", "Team sync & Share"],
+        ]) {
+          const btn = el("button", label, "wb-subtab");
+          btn.type = "button";
+          btn.setAttribute("aria-selected", String(section === id));
+          btn.onclick = () => {
+            section = id;
+            render();
+          };
+          tabs.append(btn);
+        }
+        host.append(tabs);
+
+        if (section === "run") {
+          host.append(
+            el("p", "Run installed deterministic workbench tools directly (~0 LLM tokens, scrubbed output).", "caption")
+          );
+          if (!wbSkills.length) {
+            const emptyCard = el("div", null, "wb-card");
+            emptyCard.append(caption("No installed tools in this workbench yet."));
+            const goCreate = el("button", "Create your first tool", "action accent");
+            goCreate.type = "button";
+            goCreate.onclick = () => {
+              section = "create";
+              render();
+            };
+            emptyCard.append(goCreate);
+            host.append(emptyCard);
+            return;
+          }
+
+          const form = el("form", null, "skill-runner");
+          const skillSel = el("select");
+          for (const sk of wbSkills) {
+            skillSel.add(new Option(sk.name + (sk.broker ? " · broker" : " · sandbox"), sk.name));
+          }
+          const mounts = s?.state?.mounts || [];
+          const targetSel = el("select");
+          targetSel.add(new Option(`(same: ${wbName})`, ""));
+          for (const m of mounts) {
+            if (m !== wbName) targetSel.add(new Option(m, m));
+          }
+          const argsInput = el("input");
+          argsInput.type = "text";
+          argsInput.placeholder = 'Optional args (e.g. status or search "query")';
+          const runBtn = el("button", "Run tool", "action accent");
+          runBtn.type = "submit";
+          const outWrap = el("div");
+
+          form.append(
+            el("label", "Tool"),
+            skillSel,
+            ...(mounts.length > 1 ? [el("label", "Target workbench (optional)"), targetSel] : []),
+            el("label", "Arguments"),
+            argsInput,
+            runBtn
+          );
+
+          form.onsubmit = async e => {
+            e.preventDefault();
+            const sess = getSession();
+            if (!sess?.online) return;
+            const skill = skillSel.value;
+            const rawArgs = argsInput.value.trim();
+            const args = rawArgs
+              ? (rawArgs.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(a => a.replace(/^['"]|['"]$/g, ""))
+              : [];
+            const reqBody = { workbench: wbName, skill, args };
+            if (targetSel.value) reqBody.target_workbench = targetSel.value;
+            runBtn.disabled = true;
+            runBtn.textContent = "Running…";
+            outWrap.replaceChildren(caption("Executing " + wbName + "/" + skill + "…"));
+            try {
+              const res = await sess.api("skills/run", reqBody);
+              outWrap.replaceChildren();
+              const resMeta = el("div", null, "reader-meta");
+              resMeta.append(
+                el(
+                  "span",
+                  res.signal ? "Signal (exit " + res.exit_code + ")" : res.ok ? "Exit 0" : "Exit " + res.exit_code,
+                  res.signal ? "pill warn" : res.ok ? "pill ok" : "pill err"
+                ),
+                el("span", res.broker ? "Brokered" : "Sandboxed", "pill"),
+                el("span", (res.duration_ms ?? 0) + " ms", "pill")
+              );
+              outWrap.append(resMeta);
+              if (Array.isArray(res.artifacts) && res.artifacts.length) {
+                const artRow = el("div", null, "inline-actions");
+                for (const art of res.artifacts) {
+                  const dl = el("button", `Download ${art.name} (${art.size} B)`, "action");
+                  dl.type = "button";
+                  dl.onclick = async () => {
+                    try {
+                      const { blob } = await sess.apiBlob("artifacts/" + encodeURIComponent(art.id));
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = art.name || art.id;
+                      a.click();
+                      setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    } catch (err) {
+                      notice("Download failed: " + err.message);
+                    }
+                  };
+                  artRow.append(dl);
+                }
+                outWrap.append(artRow);
+              }
+              const env = res.json?.schema === "evi.workstation.v1" ? res.json : parseWorkstationEnvelope(res.output);
+              if (env) {
+                if (skill === "workstation" && args[0] === "status") {
+                  workstationStatus = env;
+                  renderMonitor();
+                }
+                outWrap.append(renderWorkstationEnvelope(env));
+              } else {
+                outWrap.append(el("pre", res.output || "(no output)"));
+              }
+            } catch (err) {
+              outWrap.replaceChildren(el("p", err.message, "status-note err"));
+              onError(sess, err);
+            } finally {
+              runBtn.disabled = false;
+              runBtn.textContent = "Run tool";
+            }
+          };
+          host.append(form, outWrap);
+          return;
+        }
+
+        if (section === "create") {
+          // Card 1: Generate with EVI into Quarantine
+          const genCard = el("form", null, "wb-card");
+          genCard.autocomplete = "off";
+          genCard.append(
+            el("h4", "Generate tool with EVI (quarantine)"),
+            el(
+              "p",
+              "EVI writes a Python stdlib-only tool + smoke.json strictly into quarantine. You inspect, test in bwrap, and approve in Artefacts.",
+              "caption"
+            )
+          );
+          const slugIn = el("input");
+          slugIn.type = "text";
+          slugIn.required = true;
+          slugIn.maxLength = 48;
+          slugIn.placeholder = "e.g. parse-csv-report";
+          const goalIn = el("textarea");
+          goalIn.required = true;
+          goalIn.maxLength = 4000;
+          goalIn.placeholder = "Describe what the tool should take as input and produce as output…";
+          const genBtn = el("button", "Generate into quarantine", "action accent");
+          genBtn.type = "submit";
+          const genStatus = el("p", "", "status-note");
+          genCard.append(el("label", "Tool slug"), slugIn, el("label", "Goal"), goalIn, genBtn, genStatus);
+
+          genCard.onsubmit = async e => {
+            e.preventDefault();
+            const sess = getSession();
+            if (!sess?.online) return;
+            genBtn.disabled = true;
+            genBtn.textContent = "Generating…";
+            genStatus.textContent = "";
+            try {
+              const cleanSlug = slugIn.value.trim();
+              await sess.api("skills/distill", {
+                workbench: wbName,
+                name: cleanSlug,
+                goal: goalIn.value.trim(),
+              });
+              notice(`Staged ${wbName}/${cleanSlug} in quarantine.`);
+              onRefreshAll();
+              openStagedSkillTab(wbName, cleanSlug);
+            } catch (err) {
+              genStatus.className = "status-note err";
+              genStatus.textContent = err.message;
+            } finally {
+              genBtn.disabled = false;
+              genBtn.textContent = "Generate into quarantine";
+            }
+          };
+
+          // Card 2: Deterministic blank scaffold
+          const scCard = el("form", null, "wb-card");
+          scCard.autocomplete = "off";
+          scCard.append(
+            el("h4", "Create blank tool scaffold"),
+            el("p", "Creates SKILL.md, skill.toml, scripts/run.py, and smoke.json directly in this workbench.", "caption")
+          );
+          const scSlug = el("input");
+          scSlug.type = "text";
+          scSlug.required = true;
+          scSlug.maxLength = 48;
+          scSlug.placeholder = "e.g. weekly-summary";
+          const scKind = el("select");
+          for (const k of ["tool", "connector", "document", "transform", "generate"]) {
+            scKind.add(new Option(k, k));
+          }
+          const scTitle = el("input");
+          scTitle.type = "text";
+          scTitle.maxLength = 80;
+          scTitle.placeholder = "Human-readable title (optional)";
+          const scBtn = el("button", "Create scaffold", "action");
+          scBtn.type = "submit";
+          const scStatus = el("p", "", "status-note");
+          scCard.append(
+            el("label", "Tool slug"),
+            scSlug,
+            el("label", "Kind"),
+            scKind,
+            el("label", "Title (optional)"),
+            scTitle,
+            scBtn,
+            scStatus
+          );
+
+          scCard.onsubmit = async e => {
+            e.preventDefault();
+            const sess = getSession();
+            if (!sess?.online) return;
+            scBtn.disabled = true;
+            scStatus.textContent = "";
+            try {
+              const res = await sess.api(`workbenches/${encodeURIComponent(wbName)}/skills/scaffold`, {
+                slug: scSlug.value.trim(),
+                kind: scKind.value,
+                title: scTitle.value.trim(),
+              });
+              scStatus.className = "status-note ok";
+              scStatus.textContent = `Created ${res.path || res.skill}`;
+              onRefreshAll();
+            } catch (err) {
+              scStatus.className = "status-note err";
+              scStatus.textContent = err.message;
+            } finally {
+              scBtn.disabled = false;
+            }
+          };
+
+          host.append(genCard, scCard);
+          return;
+        }
+
+        // Section: Team sync & Share
+        const syncCard = el("div", null, "wb-card");
+        syncCard.append(el("h4", "Sync & health validation"));
+        if (wbInfo?.git_remote) {
+          syncCard.append(el("p", `Remote: ${wbInfo.git_remote}`, "caption"));
+        }
+        const syncBtns = el("div", null, "inline-actions");
+        const syncOut = el("div");
+        const syncStatus = el("p", "", "status-note");
+
+        if (wbInfo?.is_git) {
+          const syncBtn = el("button", "Sync from Git (pull & check)", "action accent");
+          syncBtn.type = "button";
+          syncBtn.onclick = async () => {
+            const sess = getSession();
+            if (!sess?.online) return;
+            syncBtn.disabled = true;
+            syncBtn.textContent = "Syncing…";
+            syncStatus.textContent = "";
+            syncOut.replaceChildren();
+            try {
+              const res = await sess.api(`workbenches/${encodeURIComponent(wbName)}/sync`, {});
+              syncStatus.className = "status-note " + (res.check?.ok ? "ok" : "warn");
+              syncStatus.textContent = res.updated
+                ? `Updated ${res.from_rev} → ${res.to_rev}.`
+                : `Already up to date (${res.to_rev || "HEAD"}).`;
+              if (res.diff_stat) syncOut.append(el("pre", res.diff_stat));
+              if (res.check?.errors?.length) {
+                syncOut.append(el("pre", "Check issues:\n" + res.check.errors.join("\n")));
+              }
+              renderPendingBrokersBox(syncOut, wbName, res.pending_brokers, render);
+              onRefreshAll();
+            } catch (err) {
+              syncStatus.className = "status-note err";
+              syncStatus.textContent = err.message;
+            } finally {
+              syncBtn.disabled = false;
+              syncBtn.textContent = "Sync from Git (pull & check)";
+            }
+          };
+          syncBtns.append(syncBtn);
+        }
+
+        const checkBtn = el("button", "Run health check (AST + bwrap)", "action");
+        checkBtn.type = "button";
+        checkBtn.onclick = async () => {
+          const sess = getSession();
+          if (!sess?.online) return;
+          checkBtn.disabled = true;
+          checkBtn.textContent = "Checking…";
+          syncStatus.textContent = "";
+          syncOut.replaceChildren();
+          try {
+            const res = await sess.api(`workbenches/${encodeURIComponent(wbName)}/check`, {});
+            syncStatus.className = "status-note " + (res.ok ? "ok" : "err");
+            syncStatus.textContent = res.ok
+              ? `All ${(res.skills || []).length} tool(s) passed validation.`
+              : `${(res.errors || []).length} validation issue(s) found.`;
+            if (res.errors?.length || res.warnings?.length) {
+              syncOut.append(el("pre", [...(res.errors || []), ...(res.warnings || [])].join("\n")));
+            }
+          } catch (err) {
+            syncStatus.className = "status-note err";
+            syncStatus.textContent = err.message;
+          } finally {
+            checkBtn.disabled = false;
+            checkBtn.textContent = "Run health check (AST + bwrap)";
+          }
+        };
+        syncBtns.append(checkBtn);
+        syncCard.append(syncBtns, syncStatus, syncOut);
+        host.append(syncCard);
+
+        renderPendingBrokersBox(host, wbName, wbInfo?.pending_brokers || [], render);
+
+        // Share tool to a Git-backed Team workbench
+        const gitTargets = (s?.workbenches || []).filter(w => w.is_git);
+        const shareCard = el("form", null, "wb-card");
+        shareCard.autocomplete = "off";
+        shareCard.append(
+          el("h4", "Share tool to a Team repository"),
+          el(
+            "p",
+            "Runs AST + B0 secret scan + bwrap check, then commits only skills/<slug>/ onto a clean branch ready for PR/MR (never pushes silently).",
+            "caption"
+          )
+        );
+        if (!wbSkills.length) {
+          shareCard.append(caption("Install or approve at least one tool in this workbench to share it."));
+        } else if (!gitTargets.length) {
+          shareCard.append(
+            caption("Install a Git-backed team workbench first (Workbenches → + Add workbench → Install from Git).")
+          );
+        } else {
+          const skSel = el("select");
+          for (const sk of wbSkills) skSel.add(new Option(`${wbName}/${sk.name}`, `${wbName}/${sk.name}`));
+          const dstSel = el("select");
+          for (const g of gitTargets) dstSel.add(new Option(`${g.name} (${g.id})`, g.id));
+          const brIn = el("input");
+          brIn.type = "text";
+          brIn.maxLength = 64;
+          brIn.placeholder = "Optional branch name (default: skill/<slug>)";
+          const shareBtn = el("button", "Validate & prepare PR branch", "action accent");
+          shareBtn.type = "submit";
+          const shareStatus = el("p", "", "status-note");
+          const shareOut = el("div");
+          shareCard.append(
+            el("label", "Tool to share"),
+            skSel,
+            el("label", "Target team workbench"),
+            dstSel,
+            el("label", "Branch name (optional)"),
+            brIn,
+            shareBtn,
+            shareStatus,
+            shareOut
+          );
+          shareCard.onsubmit = async e => {
+            e.preventDefault();
+            const sess = getSession();
+            if (!sess?.online) return;
+            shareBtn.disabled = true;
+            shareBtn.textContent = "Validating & committing…";
+            shareStatus.textContent = "";
+            shareOut.replaceChildren();
+            try {
+              const res = await sess.api("skills/share", {
+                ref: skSel.value,
+                target_workbench: dstSel.value,
+                branch: brIn.value.trim(),
+              });
+              shareStatus.className = "status-note ok";
+              shareStatus.textContent = `Prepared branch "${res.branch}" in ${res.target_workbench} (${(res.files_copied || []).length} file(s)).`;
+              if (res.push_command) renderCopyCmd(shareOut, res.push_command);
+              onRefreshAll();
+            } catch (err) {
+              shareStatus.className = "status-note err";
+              shareStatus.textContent = err.message;
+            } finally {
+              shareBtn.disabled = false;
+              shareBtn.textContent = "Validate & prepare PR branch";
+            }
+          };
+        }
+        host.append(shareCard);
       };
 
-      host.append(form, outWrap);
+      render();
     });
   }
 
@@ -764,14 +1541,30 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
     const s = getSession();
     host.replaceChildren();
     if (!s?.state) return host.append(caption("Link a node to view workbenches."));
+
+    const actions = el("div", null, "wb-drawer-actions");
+    const addBtn = el("button", "+ Add workbench", "action accent");
+    addBtn.type = "button";
+    addBtn.onclick = () => openAddWorkbenchTab();
+    actions.append(addBtn);
+    host.append(actions);
+
     const mounts = s.state.mounts || [];
+    const metaById = new Map((s.workbenches || []).map(w => [w.id, w]));
     $("rail-workbenches").textContent = String(mounts.length);
-    if (!mounts.length) return host.append(caption("No mounted workbenches."));
+    if (!mounts.length) {
+      host.append(caption("No mounted workbenches yet. Install a team repo or create a local toolbox above."));
+      return;
+    }
     for (const wb of mounts) {
-      const skills = (s.skills?.installed || []).filter(sk => sk.workbench === wb);
-      const brokerCount = skills.filter(sk => sk.broker).length;
-      const note = `${skills.length} ${skills.length === 1 ? "skill" : "skills"}` + (brokerCount ? ` · ${brokerCount} broker` : "");
-      host.append(fileRowButton(wb, note, () => openWorkbenchTab(wb), "folder"));
+      const info = metaById.get(wb);
+      const wbSkills = (s.skills?.installed || []).filter(sk => sk.workbench === wb);
+      const brokerCount = wbSkills.filter(sk => sk.broker).length;
+      const parts = [`${wbSkills.length} ${wbSkills.length === 1 ? "tool" : "tools"}`];
+      if (brokerCount) parts.push(`${brokerCount} broker`);
+      if (info?.is_git) parts.push("git");
+      if (info?.pending_brokers?.length) parts.push(`${info.pending_brokers.length} pending`);
+      host.append(fileRowButton(info?.name || wb, parts.join(" · "), () => openWorkbenchTab(wb), "folder"));
     }
   }
 
