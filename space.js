@@ -665,10 +665,16 @@ function clearPending(s) {
   $("pending").replaceChildren();
 }
 
+const STREAM_RENDER_INTERVAL_MS = 100;
+
 function stopTurnTimer(s) {
   if (s?.turn?.timer) {
     clearInterval(s.turn.timer);
     s.turn.timer = 0;
+  }
+  if (s?.turn?.renderTimer) {
+    clearTimeout(s.turn.renderTimer);
+    s.turn.renderTimer = 0;
   }
   if (s?.turn?.renderRaf) {
     cancelAnimationFrame(s.turn.renderRaf);
@@ -677,15 +683,27 @@ function stopTurnTimer(s) {
   field.setSignal(null);
 }
 
+function flushTurnMarkdown(s) {
+  if (!s?.turn) return;
+  s.turn.renderRaf = 0;
+  s.turn.lastRenderAt = performance.now();
+  const bottom = atEnd();
+  s.turn.textBox.replaceChildren(renderMarkdown(s.turn.text));
+  if (bottom) follow();
+}
+
 function scheduleTurnMarkdown(s) {
-  if (!s?.turn || s.turn.renderRaf) return;
-  s.turn.renderRaf = requestAnimationFrame(() => {
+  if (!s?.turn || s.turn.renderRaf || s.turn.renderTimer) return;
+  const elapsed = performance.now() - (s.turn.lastRenderAt || 0);
+  if (!s.turn.lastRenderAt || elapsed >= STREAM_RENDER_INTERVAL_MS) {
+    s.turn.renderRaf = requestAnimationFrame(() => flushTurnMarkdown(s));
+    return;
+  }
+  s.turn.renderTimer = setTimeout(() => {
     if (!s.turn) return;
-    s.turn.renderRaf = 0;
-    const bottom = atEnd();
-    s.turn.textBox.replaceChildren(renderMarkdown(s.turn.text));
-    if (bottom) follow();
-  });
+    s.turn.renderTimer = 0;
+    s.turn.renderRaf = requestAnimationFrame(() => flushTurnMarkdown(s));
+  }, STREAM_RENDER_INTERVAL_MS - elapsed);
 }
 
 function startReply(s, data) {
@@ -720,7 +738,9 @@ function startReply(s, data) {
     startedAt,
     elapsedSec: 0,
     timer,
+    renderTimer: 0,
     renderRaf: 0,
+    lastRenderAt: 0,
     signal,
     workUI,
     textBox,
