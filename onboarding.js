@@ -1785,6 +1785,9 @@ export function createOnboarding({
         if (res?.ok) {
           const rows = normalizeModels(res.models);
           state.customDetectedProtocol = res.protocol || "";
+          if (typeof res.base_url === "string" && res.base_url.trim()) {
+            state.customBaseUrl = res.base_url.trim();
+          }
           state.customModels = rows;
           state.customModel = rows[0]?.id || "";
           state.customManualMode = rows.length === 0;

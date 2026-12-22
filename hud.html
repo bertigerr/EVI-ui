@@ -2376,9 +2376,12 @@
       if (!res.ok || !res.body) {
         throw new Error(`SSE HTTP ${res.status}`);
       }
+      const wasReconnecting = Boolean(session.needsRehydrate);
+      session.needsRehydrate = false;
       session.sseConnected = true;
       session.reconnectDelayMs = 1200;
       renderTelemetry();
+      if (wasReconnecting) hydrateLiveAll().catch(() => {});
 
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buf = "";
@@ -2411,7 +2414,9 @@
     session.reconnectDelayMs = Math.min(10000, Math.round(delay * 1.6));
     session.reconnectTimer = setTimeout(() => {
       if (session.mode === "live") {
-        hydrateLiveAll().catch(() => {});
+        // Probe /api/v1/events first so an expired token stops on a single 401
+        // instead of firing 6 parallel hydrateLiveAll requests into the 429 limiter.
+        session.needsRehydrate = true;
         startLiveSse();
       }
     }, delay);

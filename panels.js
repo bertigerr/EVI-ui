@@ -401,6 +401,9 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         return;
       }
       lastProbe = { session: s, protocol: res.protocol, base_url: res.base_url, api_key: apiKey };
+      if (typeof res.base_url === "string" && res.base_url.trim()) {
+        $("gw-url").value = res.base_url.trim();
+      }
       const sel = $("gw-model");
       sel.replaceChildren();
       for (const m of res.models || []) sel.add(new Option(m.label || m.id, m.id));
