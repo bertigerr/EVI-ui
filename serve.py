@@ -149,11 +149,11 @@ def validate_node_origin(raw: str) -> str:
 
 
 def read_default_node_profile() -> str:
-    """Read ~/.config/evi/default_node (or XDG_CONFIG_HOME) safely without following symlinks."""
+    """Read ~/.config/evi/default_node (or XDG_CONFIG_HOME) safely without following leaf symlinks."""
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base = Path(xdg).expanduser() if xdg else (Path.home() / ".config")
-    path = (base / "evi" / "default_node").resolve()
-    if path.is_symlink() or not path.exists():
+    base = (Path(xdg).expanduser() if xdg else (Path.home() / ".config")).resolve()
+    path = base / "evi" / "default_node"
+    if path.parent.is_symlink() or path.is_symlink() or not path.exists():
         return "personal"
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -303,6 +303,9 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
         if clean_path == BOOTSTRAP_PATH:
             self._reject_method()
             return
+        if any(seg.startswith(".") for seg in clean_path.split("/") if seg):
+            self.send_error(404)
+            return
         if self.path != TRACE_PATH:
             return super().do_GET()
         # A static host might also return 200 (an HTML fallback). Only 204 opts in.
@@ -366,11 +369,15 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
         if no_auto_link or not isinstance(evi_home, Path):
             self._send_json(404, {"available": False})
             return
-        if requested_profile and allow_switch:
-            _, default_port = PROFILE_DEFAULTS[requested_profile]
-            evi_home = profile_home(requested_profile)
-            node_origin = infer_node_origin(evi_home, fallback_port=default_port)
-            resolved_profile = requested_profile
+        if requested_profile:
+            if allow_switch:
+                _, default_port = PROFILE_DEFAULTS[requested_profile]
+                evi_home = profile_home(requested_profile)
+                node_origin = infer_node_origin(evi_home, fallback_port=default_port)
+                resolved_profile = requested_profile
+            elif requested_profile != resolved_profile:
+                self._send_json(404, {"available": False})
+                return
         token = read_ui_token(evi_home)
         if not token:
             self._send_json(404, {"available": False})
@@ -412,12 +419,20 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        if self.path.split("?", 1)[0].endswith("hud.html"):
+        clean_p = self.path.split("?", 1)[0]
+        if clean_p.endswith("hud.html"):
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* https:; "
                 "frame-ancestors 'none'; base-uri 'none'",
+            )
+        elif clean_p in {"/", "/index.html"}:
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+                "manifest-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https:; "
+                "form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
             )
         super().end_headers()
 
@@ -525,9 +540,12 @@ def main(argv: list[str] | None = None) -> int:
         logs = evi_home / "logs"
         if logs.is_relative_to(ROOT):
             parser.error("Choose an EVI_HOME outside the static asset directory")
+        if logs.is_symlink():
+            parser.error("Refusing to log inside a symlink directory")
         logs.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = logs / "ui-verbose.jsonl"
-        if path.is_symlink():
+        backup_path = logs / "ui-verbose.jsonl.1"
+        if path.is_symlink() or backup_path.is_symlink():
             parser.error("Refusing to log to a symlink")
         logger = logging.getLogger("evi.ui")
         logger.setLevel(logging.INFO)
@@ -550,7 +568,7 @@ def main(argv: list[str] | None = None) -> int:
         no_auto_link=bool(args.no_auto_link),
         node_origin=node_origin,
         trace=logger,
-        allow_profile_switch=not explicit_home,
+        allow_profile_switch=not (explicit_home or bool(args.profile) or bool(args.node.strip())),
         default_profile=chosen_profile,
     )
     stop_started = threading.Event()

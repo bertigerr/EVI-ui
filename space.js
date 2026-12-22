@@ -869,6 +869,20 @@ function onEvent(s, name, data) {
         panels.renderMonitor();
       });
       break;
+    case "setup_completed":
+      notice(`Setup completed for ${data.node_name || "node"} (${data.provider} / ${data.model})`);
+      updateRead(s, "state", fresh => {
+        s.state = { ...s.state, ...fresh };
+        controls();
+        renderActivity(s);
+      });
+      updateRead(s, "models", value => {
+        s.models = value;
+        panels.renderModels();
+        panels.renderMonitor();
+      });
+      updateRead(s, "memory", renderMemory);
+      break;
     case "config_reloaded":
       updateRead(s, "skills", value => {
         s.skills = value;
@@ -911,13 +925,18 @@ function onEvent(s, name, data) {
                 "status-note warn"
               )
             );
+            const savedPrompt = s.pendingText || "";
             const grantBtn = el("button", "Allow once (5 min)", "action accent");
             grantBtn.type = "button";
             grantBtn.onclick = async () => {
               grantBtn.disabled = true;
               try {
                 await s.api("egress/grant", { approval_hash: data.approval_hash, ttl_sec: 300 });
-                notice("One-shot egress grant recorded. You may resend the message now.");
+                if (savedPrompt && !draft.value.trim()) {
+                  draft.value = savedPrompt;
+                  draft.focus();
+                }
+                notice("One-shot egress grant recorded. Message restored to composer — press Send to retry.");
                 grantBtn.textContent = "Granted (resend message)";
               } catch (err) {
                 grantBtn.disabled = false;
@@ -1157,6 +1176,7 @@ $("composer").onsubmit = async event => {
       $("history").querySelector(".chat-welcome")?.remove();
       if (s.completed !== result.event_id && s.online) {
         s.pending = result.event_id;
+        s.pendingText = text;
         const art = el("article", null, "message you");
         art.append(heading("user"), el("p", text));
         $("pending").replaceChildren(art);

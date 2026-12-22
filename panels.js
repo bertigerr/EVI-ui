@@ -365,9 +365,21 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
     }
   };
 
+  let gwProbeGen = 0;
+  function invalidateGwProbe() {
+    gwProbeGen += 1;
+    lastProbe = null;
+    $("gw-model-row").hidden = true;
+    $("gw-apply-row").hidden = true;
+  }
+  $("gw-provider").onchange = invalidateGwProbe;
+  $("gw-url").oninput = invalidateGwProbe;
+  $("gw-key").oninput = invalidateGwProbe;
+
   $("gw-probe").onclick = async () => {
     const s = getSession();
     if (!s?.online) return;
+    const gen = ++gwProbeGen;
     const provider = $("gw-provider").value;
     const baseUrl = $("gw-url").value.trim();
     const apiKey = $("gw-key").value.trim();
@@ -382,12 +394,13 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       if (baseUrl) payload.base_url = baseUrl;
       if (apiKey) payload.api_key = apiKey;
       const res = await s.api("models/probe", payload);
+      if (gen !== gwProbeGen || s !== getSession()) return;
       if (!res.ok) {
         $("gw-status").className = "status-note err";
         $("gw-status").textContent = "Probe failed: " + (res.error || "unreachable");
         return;
       }
-      lastProbe = { protocol: res.protocol, base_url: res.base_url };
+      lastProbe = { session: s, protocol: res.protocol, base_url: res.base_url, api_key: apiKey };
       const sel = $("gw-model");
       sel.replaceChildren();
       for (const m of res.models || []) sel.add(new Option(m.label || m.id, m.id));
@@ -398,18 +411,18 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         $("gw-apply-row").hidden = false;
       }
     } catch (err) {
+      if (gen !== gwProbeGen || s !== getSession()) return;
       $("gw-status").className = "status-note err";
       $("gw-status").textContent = err.message;
     } finally {
-      $("gw-probe").disabled = false;
+      if (gen === gwProbeGen) $("gw-probe").disabled = false;
     }
   };
 
   $("gw-apply").onclick = async () => {
     const s = getSession();
-    if (!s?.online || !lastProbe) return;
+    if (!s?.online || !lastProbe || lastProbe.session !== s) return;
     const model = $("gw-model").value;
-    const apiKey = $("gw-key").value.trim();
     if (!model) return;
     $("gw-apply").disabled = true;
     try {
@@ -419,12 +432,10 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         model,
         confirm: true,
       };
-      if (apiKey) payload.api_key = apiKey;
+      if (lastProbe.api_key) payload.api_key = lastProbe.api_key;
       const res = await s.api("models/select", payload);
       $("gw-key").value = "";
-      $("gw-model-row").hidden = true;
-      $("gw-apply-row").hidden = true;
-      lastProbe = null;
+      invalidateGwProbe();
       $("gw-status").className = "status-note ok";
       $("gw-status").textContent = `Queued gateway switch to ${res.provider} / ${res.model}.`;
       notice("Gateway switch queued: " + res.model);
@@ -1459,8 +1470,8 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
 
         renderPendingBrokersBox(host, wbName, wbInfo?.pending_brokers || [], render);
 
-        // Share tool to a Git-backed Team workbench
-        const gitTargets = (s?.workbenches || []).filter(w => w.is_git);
+        // Share tool to a different Git-backed Team workbench (never overwrite source in-place)
+        const gitTargets = (s?.workbenches || []).filter(w => w.is_git && w.id !== wbName);
         const shareCard = el("form", null, "wb-card");
         shareCard.autocomplete = "off";
         shareCard.append(

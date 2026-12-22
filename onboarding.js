@@ -1242,7 +1242,6 @@ export function createOnboarding({
       node_name: nodeName,
       node_profile: state.nodeProfile,
       node_accent: HEX_RE.test(state.accentColor) ? state.accentColor.toLowerCase() : "",
-      entity_name: entityName,
       brief: briefPayload,
       soul_mode: state.soulMode,
       provider: modelSel.provider,
@@ -1251,7 +1250,9 @@ export function createOnboarding({
       api_key: modelSel.api_key || "",
       chatgpt_account: modelSel.chatgpt_account || "",
     };
-    if (state.soulMode === "copy") {
+    if (state.soulMode === "new") {
+      payload.entity_name = entityName;
+    } else if (state.soulMode === "copy") {
       payload.soul_source = state.soulSource;
     } else if (state.soulMode === "import") {
       payload.soul_text = state.soulImportText;
@@ -1818,8 +1819,31 @@ export function createOnboarding({
       dot.style.backgroundColor = item.color;
       top.append(dot, el("strong", item.title), el("span", item.meta, "ob-profile-meta"));
       btn.append(top, el("small", item.detail));
-      btn.onclick = () => {
+      btn.onclick = async () => {
         if (state.nodeProfile === item.id) return;
+        const connectedProfile = setup?.node_profile;
+        const currentSession = getSession();
+        // Keep Personal (~/.evi:7700) and Work (~/.evi-work:7701) nodes strictly isolated:
+        // switching profile on a running node connects to that profile's node rather than reconfiguring in-place.
+        if (currentSession?.online && connectedProfile && item.id !== connectedProfile) {
+          const targetPort = item.id === "work" ? 7701 : 7700;
+          const targetOrigin = `http://127.0.0.1:${targetPort}`;
+          const boot = await tryLocalBootstrap(item.id);
+          if (boot && boot.profile === item.id && boot.origin !== currentSession.origin) {
+            const res = await connectNode(boot.origin, boot.token, { silent: true });
+            if (res.ok) {
+              hydrateFromSetup(res.setup);
+              renderNodeStep();
+              return;
+            }
+          }
+          const cmdHint = item.id === "work" ? "evi --work up --ui" : "evi up --ui";
+          state.connectUrl = targetOrigin;
+          state.connectNote = `${item.title} runs on an isolated node (${item.meta}). Start it with \`${cmdHint}\` or connect manually below.`;
+          state.connectNoteKind = "warn";
+          goToStep("connect");
+          return;
+        }
         state.nodeProfile = item.id;
         state.briefRoleOrOcc = "";
         state.briefGoals = [];
