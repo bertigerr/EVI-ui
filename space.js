@@ -39,10 +39,14 @@ const prefs = createPrefs({
     onboarding?.syncThemeButton(light);
   },
   onProfileRequest(targetKey, targetProfile) {
-    if (!session || !targetProfile.url || targetProfile.url === session.origin) {
+    if (!session) {
       prefs.setActiveProfile(targetKey);
-      if (!session && targetProfile.url) $("address").value = targetProfile.url;
+      if (targetProfile.url) $("address").value = targetProfile.url;
       updateDomainLabels();
+      return;
+    }
+    if (!targetProfile.url || targetProfile.url === session.origin) {
+      if (targetKey !== prefs.prefs.activeProfile) notice("Set a different node URL before switching profiles.");
       return;
     }
     // Switching node profile while connected confirms first without changing active colors/labels prematurely.
@@ -55,7 +59,7 @@ const prefs = createPrefs({
         $("address").value = targetProfile.url;
         $("scope-panel").hidePopover();
         const boot = await tryLocalBootstrap(targetKey);
-        if (boot) {
+        if (boot && boot.origin === targetProfile.url) {
           const res = await connectNode(boot.origin, boot.token, { silent: true });
           if (res.ok) {
             if (onboarding?.shouldRequireOnboarding(res.setup)) {
@@ -1004,6 +1008,7 @@ function reset(reason = "") {
     clearInterval(session.poll);
     stopTurnTimer(session);
     session.close();
+    onboarding?.resetSession();
   }
   session = null;
   resolvePendingConnect({ ok: false, reason });
@@ -1185,7 +1190,7 @@ thread.addEventListener("scroll", () => {
 }, { passive: true });
 
 addEventListener("pagehide", () => {
-  onboarding?.teardown();
+  if (!session) onboarding?.resetSession();
   reset();
 });
 document.addEventListener("visibilitychange", () => {

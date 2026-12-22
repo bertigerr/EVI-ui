@@ -151,6 +151,7 @@ export async function tryLocalBootstrap(profile = "") {
     if (!res.ok) return null;
     const data = await res.json();
     if (!data || typeof data.origin !== "string" || typeof data.token !== "string") return null;
+    if (profile && data.profile !== profile) return null;
     const token = data.token.trim();
     if (!token || /\s/.test(token)) return null;
     const origin = nodeOrigin(data.origin);
@@ -247,7 +248,7 @@ export function createOnboarding({
   let pollGen = 0;
   let pollStartedAt = 0;
 
-  const state = {
+  const initialState = () => ({
     starting: false,
     connecting: false,
     submitting: false,
@@ -308,7 +309,8 @@ export function createOnboarding({
     nodeName: prefs.activeProfile().label || "Personal",
     accentColor: prefs.activeProfile().color || "#f1ce65",
     entityName: "EVI",
-  };
+  });
+  let state = initialState();
 
   function syncThemeButton(light = prefs.isLight()) {
     themeBtn.replaceChildren(icon(light ? "moon" : "sun"));
@@ -339,6 +341,15 @@ export function createOnboarding({
     state.customApiKey = "";
     state.pendingRemote = null;
     wipeDomSecrets();
+  }
+
+  function resetSession() {
+    stopChatgptPoll();
+    wipeSecrets();
+    setup = null;
+    completedInSession = false;
+    state = initialState();
+    stage.replaceChildren();
   }
 
   function shouldRequireOnboarding(setupData) {
@@ -1255,7 +1266,31 @@ export function createOnboarding({
     try {
       const result = await s.api("setup/complete", payload);
       payload.api_key = "";
+      if (s !== getSession()) return;
       wipeSecrets();
+      if (result.queued) {
+        // A 202 is only a queue receipt. Do not persist a profile or open chat on that basis.
+        const status = el("p", `Setup #${result.event_id} queued. Waiting for the node…`, "status-note");
+        status.setAttribute("role", "status");
+        stage.replaceChildren(status);
+        for (let attempt = 0; attempt < 15; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          if (s !== getSession()) return;
+          const current = await s.api("setup");
+          if (s !== getSession()) return;
+          if (
+            !setup?.onboarding_complete && current.onboarding_complete && current.connected &&
+            current.node_profile === payload.node_profile && current.node_name === nodeName &&
+            current.operator_name === operatorName && current.provider === payload.provider && current.model === payload.model
+          ) {
+            result.setup = current;
+            break;
+          }
+        }
+        if (!result.setup) {
+          throw new Error(`Setup #${result.event_id} was queued but not confirmed. Check the node before retrying.`);
+        }
+      }
       state.submitting = false;
       completedInSession = true;
       prefs.applyNodeSetup({
@@ -1270,13 +1305,14 @@ export function createOnboarding({
         node_name: nodeName,
         node_profile: state.nodeProfile,
         node_accent: state.accentColor,
-        entity_name: result?.state?.entity_name || entityName,
+        entity_name: result.setup?.entity_name || result.state?.entity_name || entityName,
         provider: modelSel.provider,
         model: modelSel.model,
         result,
       });
     } catch (err) {
       payload.api_key = "";
+      if (s !== getSession()) return;
       wipeSecrets();
       state.submitting = false;
       renderModelStep();
@@ -1328,6 +1364,7 @@ export function createOnboarding({
       renderModelStep();
       try {
         const res = await s.api("setup/chatgpt/start", {});
+        if (s !== getSession()) return;
         const safeUrl = safeAuthUrl(res?.url);
         if (!safeUrl) {
           throw new Error("Node did not return a valid local or HTTPS sign-in URL.");
@@ -1338,6 +1375,7 @@ export function createOnboarding({
         renderModelStep();
         startChatgptPoll();
       } catch (err) {
+        if (s !== getSession()) return;
         state.chatgptStatus = "failed";
         state.chatgptError = err.message || "Could not start ChatGPT sign-in.";
         renderModelStep();
@@ -1464,6 +1502,7 @@ export function createOnboarding({
       renderModelStep();
       try {
         const res = await s.api("models/probe", { provider: state.stdProvider, api_key: apiKey });
+        if (s !== getSession()) return;
         state.stdProbing = false;
         if (res?.ok) {
           const rows = normalizeModels(res.models);
@@ -1482,6 +1521,7 @@ export function createOnboarding({
           state.stdProbeKind = res?.error === "auth" ? "err" : "warn";
         }
       } catch (err) {
+        if (s !== getSession()) return;
         state.stdProbing = false;
         state.stdProbeNote = err.message || "Verification failed.";
         state.stdProbeKind = "err";
@@ -1640,6 +1680,7 @@ export function createOnboarding({
           base_url: cleanUrl,
           api_key: apiKey,
         });
+        if (s !== getSession()) return;
         state.customProbing = false;
         if (res?.ok) {
           const rows = normalizeModels(res.models);
@@ -1660,6 +1701,7 @@ export function createOnboarding({
           state.customProbeKind = res?.error === "auth" ? "err" : "warn";
         }
       } catch (err) {
+        if (s !== getSession()) return;
         state.customProbing = false;
         state.customProbeNote = err.message || "Probe failed.";
         state.customProbeKind = "err";
@@ -1930,6 +1972,7 @@ export function createOnboarding({
           return;
         }
         const text = await file.text();
+        if (!fileInput.isConnected) return;
         if (!text.trim() || text.includes("\0")) {
           state.soulImportErr = "Select a non-empty plain-text SOUL.md file.";
           state.soulImportText = "";
@@ -2043,9 +2086,6 @@ export function createOnboarding({
     shouldRequireOnboarding,
     show,
     hide,
-    teardown() {
-      stopChatgptPoll();
-      wipeSecrets();
-    },
+    resetSession,
   };
 }
