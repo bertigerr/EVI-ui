@@ -8,17 +8,81 @@ Origin (`http://127.0.0.1:<port>`) accepted by `evi up --ui`.
 from __future__ import annotations
 
 import argparse
+import datetime
 import functools
 import http.server
+import json
+import logging
+import logging.handlers
 import os
 import sys
 import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+TRACE_PATH = "/_ui/verbose"
+EVENTS = {"open", "perf", "api", "stream_closed", "snapshot", "turn_start", "first_text",
+          "turn_done", "turn_error", "tool_start", "tool_end", "error", "worker_error"}
+ROUTES = {"events", "messages", "tasks", "diffs", "memory", "skills", "chat", "chat/cancel"}
+COUNTERS = {"at", "ms", "status", "event_id", "width", "height", "moving", "long_tasks",
+            "max_task_ms", "slow_frames", "max_frame_ms", "max_input_ms"}
+
+
+def trace_rows(raw: bytes) -> list[str]:
+    # Never serialize arbitrary client fields, URLs, exception text or payloads.
+    events = json.loads(raw)
+    if not isinstance(events, list) or not 1 <= len(events) <= 24:
+        raise ValueError("Invalid trace batch")
+    ts = datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds")
+    rows = []
+    for event in events:
+        if not isinstance(event, dict) or event.get("kind") not in EVENTS:
+            raise ValueError("Invalid trace event")
+        row = {"ts": ts, "kind": event["kind"]}
+        if event.get("route") in ROUTES:
+            row["route"] = event["route"]
+        for key in COUNTERS:
+            value = event.get(key)
+            if type(value) is int and 0 <= value <= 2**53 - 1:
+                row[key] = value
+        rows.append(json.dumps(row, separators=(",", ":")))
+    return rows
 
 
 class _HUDHandler(http.server.SimpleHTTPRequestHandler):
+    trace: logging.Logger | None = None
+
+    def do_GET(self) -> None:
+        if self.path != TRACE_PATH:
+            return super().do_GET()
+        # A static host might also return 200 (an HTML fallback). Only 204 opts in.
+        self.send_response(204 if self.trace else 200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        if not self.trace or self.path != TRACE_PATH:
+            return self.send_error(404)
+        host = self.headers.get("Host", "")
+        port = self.server.server_address[1]
+        if (host not in {f"127.0.0.1:{port}", f"localhost:{port}"}
+                or self.headers.get("Origin") != f"http://{host}"):
+            return self.send_error(403)
+        if self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers:
+            return self.send_error(415)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= size <= 8192:
+                return self.send_error(413)
+            self.connection.settimeout(3)
+            rows = trace_rows(self.rfile.read(size))
+        except (ValueError, TypeError, RecursionError, TimeoutError):
+            return self.send_error(400)
+        for row in rows:
+            self.trace.info(row)
+        self.send_response(204)
+        self.end_headers()
+
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -34,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Serve EVI Active Space locally on 127.0.0.1.")
     parser.add_argument("--port", type=int, default=8787, help="Loopback port (default: 8787)")
     parser.add_argument("--open", action="store_true", help="Open the HUD in the default browser")
+    parser.add_argument("--verbose", "-verbose", action="store_true",
+                        help="Log local UI timings to EVI_HOME/logs/ui-verbose.jsonl")
     parser.add_argument(
         "--node",
         default="",
@@ -44,8 +110,29 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: --port must be in 1..65535", file=sys.stderr)
         return 2
 
+    if args.verbose:
+        logs = Path(os.environ.get("EVI_HOME") or "~/.evi").expanduser().resolve() / "logs"
+        if logs.is_relative_to(ROOT):
+            parser.error("Choose an EVI_HOME outside the static asset directory")
+        logs.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = logs / "ui-verbose.jsonl"
+        if path.is_symlink():
+            parser.error("Refusing to log to a symlink")
+        logger = logging.getLogger("evi.ui")
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+        logger.addHandler(logging.handlers.RotatingFileHandler(
+            path, maxBytes=4 * 1024 * 1024, backupCount=1, encoding="utf-8"
+        ))
+        path.chmod(0o600)
+        _HUDHandler.trace = logger
+        print(f"UI timings: {path}", flush=True)
+
     handler = functools.partial(_HUDHandler, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler)
+    if _HUDHandler.trace:
+        _HUDHandler.trace.info(json.dumps({"ts": datetime.datetime.now(datetime.UTC).isoformat(),
+                                          "kind": "server_start"}))
     url = f"http://127.0.0.1:{args.port}/"
     if args.node.strip():
         from urllib.parse import urlencode

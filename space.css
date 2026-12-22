@@ -100,7 +100,6 @@ main {
 #dock, #drawer { width: var(--left); flex: none; display: flex; flex-direction: column; min-height: 0 }
 #dock section, #drawer, #rail button, #activity button {
   background: linear-gradient(165deg, var(--faint), transparent 40%), var(--pane);
-  backdrop-filter: blur(2px);
 }
 #dock section { display: flex; flex-direction: column; min-height: 0; flex: 1 1 0; border-bottom: 1px solid var(--line) }
 #dock section.folded { flex: 0 0 2.75rem }
@@ -204,7 +203,7 @@ input:not([type="checkbox"], [type="range"]), select, .action {
 #items .hint { margin-bottom: .85rem }
 [popover], #notice {
   color: var(--ink); margin: 0; position: fixed; inset: 4.25rem 1rem auto auto; width: min(23rem, 94vw);
-  background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--panel) 95%, transparent);
   border: 1px solid var(--line); padding: 1.25rem; box-shadow: 0 1.2rem 3rem #070d1626;
   max-height: 80dvh; overflow: auto; overflow-wrap: anywhere;
 }

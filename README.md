@@ -55,6 +55,21 @@ present, return it to the dock, open Memory, then disconnect. Check that the thr
 draft and opened documents disappear. Reconnect and verify that the node history
 returns without duplicate messages.
 
+## Local diagnostics
+
+Start the services with `evi up --ui --verbose` and `python3 EVI-ui/serve.py --verbose`.
+Reload Active Space after changing the flag. Both processes should use the same
+`EVI_HOME` (default: `~/.evi`). No external analytics service is involved.
+
+- `logs/ui-verbose.jsonl`: loopback browser timings, not conversations. Includes
+  API time to response headers, status, SSE transitions, first text latency and
+  a 15-second visible-tab summary of slow frames, long tasks and input delay
+  where supported. Durations are milliseconds. The server accepts only known
+  event and route names plus numeric measurements. Rotation: 4 MiB + one backup.
+- `logs/verbose.jsonl`: existing ROOT turn traces. Match `event_id` across
+  the two files. Unlike UI timings these can contain private conversation and
+  tool data even after secret scrubbing. Keep them private.
+
 ## Classic HUD
 
 The original v1 client remains available at [`/hud.html`](hud.html) or through
