@@ -60,6 +60,10 @@ ROUTES = {
     "pilot-log",
     "workers",
     "setup",
+    "capabilities",
+    "attachments",
+    "artifacts",
+    "egress/grant",
 }
 COUNTERS = {
     "at",
@@ -139,6 +143,13 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
+        if self.path.split("?", 1)[0].endswith("hud.html"):
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* https:; "
+                "frame-ancestors 'none'; base-uri 'none'",
+            )
         super().end_headers()
 
     def log_message(self, format: str, *args: object) -> None:

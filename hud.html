@@ -3742,7 +3742,7 @@
     const notice = document.getElementById("rosterNoticeBox");
     if (!switchable) {
       notice.style.display = "block";
-      notice.innerHTML = "ChatGPT Plan active — switch models via CLI (<code>evi chatgpt model --model SLUG</code>) or click <strong>CUSTOM API</strong> above to configure an API gateway.";
+      notice.innerHTML = "ChatGPT Plan active — switch models via CLI (<code>evi chatgpt login --model SLUG</code>) or click <strong>CUSTOM API</strong> above to configure an API gateway.";
     } else if (!state.rosterProbed && r.catalog_error) {
       notice.style.display = "block";
       notice.textContent = r.catalog_error === "unconfigured"

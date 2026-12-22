@@ -153,6 +153,13 @@ export function link(origin, initialToken) {
     async api(path, body) {
       return (await request(path, body)).json();
     },
+    async apiBlob(path) {
+      const res = await request(path);
+      return {
+        blob: await res.blob(),
+        contentType: res.headers.get("content-type") || "application/octet-stream",
+      };
+    },
     close() {
       token = "";
       controller.abort();

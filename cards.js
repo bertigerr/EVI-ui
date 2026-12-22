@@ -3,8 +3,17 @@
 import { el, icon, notice, safeHttpsUrl } from "./dom.js";
 
 export function parseWorkstationEnvelope(raw) {
-  if (!raw || typeof raw !== "string") return null;
-  const trimmed = raw.trim();
+  if (!raw) return null;
+  if (typeof raw === "object") {
+    return raw.schema === "evi.workstation.v1" && Array.isArray(raw.items) ? raw : null;
+  }
+  if (typeof raw !== "string") return null;
+  let trimmed = raw.trim();
+  if (trimmed.startsWith("<untrusted_external_data")) {
+    const gt = trimmed.indexOf(">");
+    const close = trimmed.lastIndexOf("</untrusted_external_data>");
+    if (gt !== -1 && close > gt) trimmed = trimmed.slice(gt + 1, close).trim();
+  }
   if (!trimmed.startsWith("{")) return null;
   try {
     const obj = JSON.parse(trimmed);
@@ -33,14 +42,26 @@ async function copyText(text) {
 export function renderWorkstationEnvelope(envelope, { onOpenItem } = {}) {
   const wrap = el("div");
   const meta = el("div", null, "reader-meta");
+  const isPartial = Boolean(envelope.meta?.partial || (envelope.meta?.account_errors && Object.keys(envelope.meta.account_errors).length));
   meta.append(
     el("span", envelope.domain || "workstation", "pill accent"),
     el("span", envelope.action || "result", "pill"),
     el("span", envelope.account || "all", "pill"),
-    el("span", envelope.ok === false ? "Error" : "OK", envelope.ok === false ? "pill err" : "pill ok")
+    el(
+      "span",
+      envelope.ok === false ? "Error" : isPartial ? "Partial" : "OK",
+      envelope.ok === false ? "pill err" : isPartial ? "pill warn" : "pill ok"
+    )
   );
   if (envelope.truncated) meta.append(el("span", "Truncated", "pill warn"));
   wrap.append(meta);
+
+  if (isPartial && envelope.meta?.account_errors) {
+    const errEntries = Object.entries(envelope.meta.account_errors)
+      .map(([acc, msg]) => `${acc}: ${msg}`)
+      .join("; ");
+    wrap.append(el("p", `Some accounts failed: ${errEntries}`, "status-note warn"));
+  }
 
   if (!envelope.items.length) {
     wrap.append(el("p", "No items returned.", "caption"));
@@ -81,11 +102,15 @@ export function renderWorkstationEnvelope(envelope, { onOpenItem } = {}) {
     }
 
     const actions = el("div", null, "ws-card-actions");
-    if (isDraft || item.snippet) {
+    const fullDraftText = item.extra?.proposed_body ?? item.extra?.body ?? null;
+    if (isDraft || item.snippet || fullDraftText) {
       const copyBtn = el("button", null, "action");
       copyBtn.type = "button";
-      copyBtn.append(icon("copy"), el("span", isDraft ? "Copy draft" : "Copy text"));
-      copyBtn.onclick = () => copyText(String(item.snippet || titleText));
+      const label = isDraft
+        ? (item.extra?.preview_only && !fullDraftText ? "Copy preview" : fullDraftText ? "Copy draft" : "Copy preview")
+        : "Copy text";
+      copyBtn.append(icon("copy"), el("span", label));
+      copyBtn.onclick = () => copyText(String(fullDraftText ?? item.snippet ?? titleText));
       actions.append(copyBtn);
     }
     if (safeUrl) {

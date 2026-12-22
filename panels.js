@@ -317,7 +317,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       $("model-status").textContent = "Model catalog note: " + roster.catalog_error;
     } else if (active && !active.switchable) {
       $("model-status").className = "status-note";
-      $("model-status").textContent = "ChatGPT plan models are switched via CLI (`evi chatgpt model`).";
+      $("model-status").textContent = "ChatGPT plan models are switched via CLI (`evi chatgpt login --model SLUG`).";
     }
   }
 
@@ -536,7 +536,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         row.append(kill);
         box.append(row, killConfirm);
 
-        if (st.startsWith("BLOCKED")) {
+        if (st === "BLOCKED_QUESTION") {
           const ansInput = el("textarea");
           ansInput.placeholder = "Answer or guidance to resume worker…";
           ansInput.maxLength = 4000;
@@ -638,7 +638,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         host.append(
           fileRowButton(sk.ref || sk.skill, note, () => {
             workspace.openDocument("staged:" + (sk.ref || sk.skill), "Staged · " + (sk.ref || sk.skill), [
-              el("p", "Quarantined staged skill awaiting review via CLI (`evi skills approve`)."),
+              el("p", "Quarantined staged skill awaiting review via CLI (`evi skill approve`)."),
               el("pre", JSON.stringify(sk, null, 2)),
             ]);
           })
@@ -665,6 +665,12 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       for (const sk of skills) {
         skillSel.add(new Option(sk.name + (sk.broker ? " · broker" : " · sandbox"), sk.name));
       }
+      const mounts = s?.state?.mounts || [];
+      const targetSel = el("select");
+      targetSel.add(new Option(`(same: ${wbName})`, ""));
+      for (const m of mounts) {
+        if (m !== wbName) targetSel.add(new Option(m, m));
+      }
       const argsInput = el("input");
       argsInput.type = "text";
       argsInput.placeholder = 'Optional args (e.g. status or search "query")';
@@ -675,6 +681,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       form.append(
         el("label", "Skill"),
         skillSel,
+        ...(mounts.length > 1 ? [el("label", "Target workbench (optional)"), targetSel] : []),
         el("label", "Arguments"),
         argsInput,
         runBtn
@@ -688,19 +695,47 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         const rawArgs = argsInput.value.trim();
         // Split quoted or whitespace-separated args safely
         const args = rawArgs ? (rawArgs.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(a => a.replace(/^['"]|['"]$/g, "")) : [];
+        const reqBody = { workbench: wbName, skill, args };
+        if (targetSel.value) reqBody.target_workbench = targetSel.value;
         runBtn.disabled = true;
         runBtn.textContent = "Running…";
         outWrap.replaceChildren(caption("Executing " + wbName + "/" + skill + "…"));
         try {
-          const res = await sess.api("skills/run", { workbench: wbName, skill, args });
+          const res = await sess.api("skills/run", reqBody);
           outWrap.replaceChildren();
           const meta = el("div", null, "reader-meta");
           meta.append(
-            el("span", res.ok ? "Exit 0" : "Exit " + res.exit_code, res.ok ? "pill ok" : "pill err"),
+            el(
+              "span",
+              res.signal ? "Signal (exit " + res.exit_code + ")" : res.ok ? "Exit 0" : "Exit " + res.exit_code,
+              res.signal ? "pill warn" : res.ok ? "pill ok" : "pill err"
+            ),
             el("span", res.broker ? "Brokered" : "Sandboxed", "pill"),
             el("span", (res.duration_ms ?? 0) + " ms", "pill")
           );
           outWrap.append(meta);
+          if (Array.isArray(res.artifacts) && res.artifacts.length) {
+            const artRow = el("div", null, "inline-actions");
+            for (const art of res.artifacts) {
+              const dl = el("button", `Download ${art.name} (${art.size} B)`, "action");
+              dl.type = "button";
+              dl.onclick = async () => {
+                try {
+                  const { blob } = await sess.apiBlob("artifacts/" + encodeURIComponent(art.id));
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = art.name || art.id;
+                  a.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                } catch (err) {
+                  notice("Download failed: " + err.message);
+                }
+              };
+              artRow.append(dl);
+            }
+            outWrap.append(artRow);
+          }
           const env = res.json?.schema === "evi.workstation.v1" ? res.json : parseWorkstationEnvelope(res.output);
           if (env) {
             if (skill === "workstation" && args[0] === "status") {

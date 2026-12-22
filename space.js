@@ -412,7 +412,7 @@ function buildWorkDetails(
         !tool.finished ? "current-step" : tool.is_error ? "error-step" : ""
       );
       const status = tool.is_error ? "error" : tool.finished ? "done" : "running";
-      const env = parseWorkstationEnvelope(tool.output_preview);
+      const env = parseWorkstationEnvelope(tool.card || tool.output_preview);
       if (env) {
         const btn = el("button", `${tool.name} · ${env.items.length} items (${env.domain})`, "step-link");
         btn.type = "button";
@@ -746,7 +746,35 @@ function onEvent(s, name, data) {
           s.tools.set(data.event_id, meta);
         }
         if (failed) {
-          $("reply").hidden = true;
+          if (data.approval_hash) {
+            const box = el("article", null, "message system");
+            box.append(heading("system", "cli", new Date().toISOString()));
+            box.append(
+              el(
+                "p",
+                `Egress ${data.action || "ASK"}: ${data.reason || "Explicit confirmation required before sending."}`,
+                "status-note warn"
+              )
+            );
+            const grantBtn = el("button", "Allow once (5 min)", "action accent");
+            grantBtn.type = "button";
+            grantBtn.onclick = async () => {
+              grantBtn.disabled = true;
+              try {
+                await s.api("egress/grant", { approval_hash: data.approval_hash, ttl_sec: 300 });
+                notice("One-shot egress grant recorded. You may resend the message now.");
+                grantBtn.textContent = "Granted (resend message)";
+              } catch (err) {
+                grantBtn.disabled = false;
+                notice("Grant failed: " + err.message);
+              }
+            };
+            box.append(grantBtn);
+            $("reply").hidden = false;
+            $("reply").replaceChildren(box);
+          } else {
+            $("reply").hidden = true;
+          }
         } else {
           const finalText = data.reply_text || s.turn.text || "";
           const art = el("article", null, "message assistant");
@@ -758,7 +786,13 @@ function onEvent(s, name, data) {
           $("reply").replaceChildren(art);
         }
       }
-      s.error = !failed ? "" : stopped ? "Stopped." : "Turn failed: " + data.error;
+      s.error = !failed
+        ? ""
+        : stopped
+          ? "Stopped."
+          : data.reason
+            ? `Egress ${data.action || "blocked"}: ${data.reason}`
+            : "Turn failed: " + data.error;
       s.completed = data.event_id;
       if (s.pending === data.event_id) clearPending(s);
       s.turn = null;
