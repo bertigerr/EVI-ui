@@ -31,6 +31,9 @@ function appendInline(parent, text) {
     } else if (match[9]) {
       parent.append(el("em", match[10]));
     }
+    if (INLINE_RE.lastIndex <= pos) {
+      INLINE_RE.lastIndex = pos + 1;
+    }
     pos = INLINE_RE.lastIndex;
   }
   if (pos < text.length) parent.append(text.slice(pos));
@@ -71,6 +74,46 @@ function isTableSeparator(line) {
   return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
 }
 
+const HR_RE = /^\s*(?:---+|\*\*\*+|___+)\s*$/;
+const QUOTE_RE = /^\s*>\s?/;
+const UL_RE = /^\s*[-*•]\s+/;
+const OL_RE = /^\s*\d+[.)]\s+/;
+
+function matchFenceOpen(line) {
+  const m = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+  if (!m) return null;
+  const marker = m[1][0];
+  const info = m[2].trim();
+  // CommonMark: backtick fence info strings cannot contain backticks (inline code spans).
+  if (marker === "`" && info.includes("`")) return null;
+  return { marker, minLen: m[1].length, lang: info.split(/\s+/, 1)[0] || "" };
+}
+
+function matchHeading(line) {
+  const m = line.match(/^\s*(#{1,6})\s+(.*)$/);
+  if (!m) return null;
+  const text = m[2].replace(/\s+#+\s*$/, "").trim();
+  return { level: Math.min(4, m[1].length), text };
+}
+
+function isTableStart(lines, idx) {
+  return lines[idx].includes("|") && idx + 1 < lines.length && isTableSeparator(lines[idx + 1]);
+}
+
+function isBlockStart(lines, idx) {
+  const line = lines[idx];
+  return (
+    !line.trim() ||
+    Boolean(matchFenceOpen(line)) ||
+    Boolean(matchHeading(line)) ||
+    HR_RE.test(line) ||
+    QUOTE_RE.test(line) ||
+    UL_RE.test(line) ||
+    OL_RE.test(line) ||
+    isTableStart(lines, idx)
+  );
+}
+
 function slugifyHeading(text, counts) {
   const base = String(text || "")
     .toLowerCase()
@@ -86,18 +129,20 @@ export function extractHeadings(source) {
   const lines = String(source || "").replace(/\r\n/g, "\n").split("\n");
   const out = [];
   const counts = new Map();
-  let inFence = false;
+  let closeRe = null;
   for (const line of lines) {
-    if (/^\s*(`{3,}|~{3,})/.test(line)) {
-      inFence = !inFence;
+    if (closeRe) {
+      if (closeRe.test(line)) closeRe = null;
       continue;
     }
-    if (inFence) continue;
-    const m = line.match(/^\s*(#{1,4})\s+(.+?)\s*#*$/);
-    if (m) {
-      const level = Math.min(4, m[1].length);
-      const text = m[2].trim();
-      out.push({ level, text, id: slugifyHeading(text, counts) });
+    const fence = matchFenceOpen(line);
+    if (fence) {
+      closeRe = new RegExp(`^\\s*${fence.marker}{${fence.minLen},}\\s*$`);
+      continue;
+    }
+    const heading = matchHeading(line);
+    if (heading && heading.text) {
+      out.push({ level: heading.level, text: heading.text, id: slugifyHeading(heading.text, counts) });
     }
   }
   return out;
@@ -119,15 +164,12 @@ export function renderMarkdown(source, { addHeadingIds = false } = {}) {
     }
 
     // Fenced code block (``` or ~~~)
-    const fence = line.match(/^\s*(`{3,}|~{3,})\s*([\w.+-]*)\s*$/);
+    const fence = matchFenceOpen(line);
     if (fence) {
-      const marker = fence[1][0];
-      const minLen = fence[1].length;
-      const lang = fence[2] || "";
+      const closeRe = new RegExp(`^\\s*${fence.marker}{${fence.minLen},}\\s*$`);
       const buf = [];
       i++;
       while (i < lines.length) {
-        const closeRe = new RegExp(`^\\s*${marker}{${minLen},}\\s*$`);
         if (closeRe.test(lines[i])) {
           i++;
           break;
@@ -135,33 +177,34 @@ export function renderMarkdown(source, { addHeadingIds = false } = {}) {
         buf.push(lines[i]);
         i++;
       }
-      root.append(makeCodeBlock(lang, buf.join("\n")));
+      root.append(makeCodeBlock(fence.lang, buf.join("\n")));
       continue;
     }
 
-    // Heading (#..####)
-    const heading = line.match(/^\s*(#{1,4})\s+(.+?)\s*#*$/);
+    // Heading (#..######, clamped to h1..h4; bare streaming prefix like "## " consumes the line cleanly)
+    const heading = matchHeading(line);
     if (heading) {
-      const level = Math.min(4, heading[1].length);
-      const h = el("h" + level, null, "md-h" + level);
-      if (addHeadingIds) {
-        h.dataset.headingId = slugifyHeading(heading[2].trim(), headingCounts);
+      if (heading.text) {
+        const h = el("h" + heading.level, null, "md-h" + heading.level);
+        if (addHeadingIds) {
+          h.dataset.headingId = slugifyHeading(heading.text, headingCounts);
+        }
+        appendInline(h, heading.text);
+        root.append(h);
       }
-      appendInline(h, heading[2]);
-      root.append(h);
       i++;
       continue;
     }
 
     // Horizontal rule
-    if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
+    if (HR_RE.test(line)) {
       root.append(el("hr", null, "md-hr"));
       i++;
       continue;
     }
 
     // Markdown table
-    if (line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+    if (isTableStart(lines, i)) {
       const wrap = el("div", null, "md-table-wrap");
       const table = el("table", null, "md-table");
       const thead = el("thead");
@@ -191,10 +234,10 @@ export function renderMarkdown(source, { addHeadingIds = false } = {}) {
     }
 
     // Blockquote & GitHub-style callout alerts (> [!NOTE] .. > [!CAUTION])
-    if (/^\s*>\s?/.test(line)) {
+    if (QUOTE_RE.test(line)) {
       const quoteLines = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-        quoteLines.push(lines[i].replace(/^\s*>\s?/, ""));
+      while (i < lines.length && QUOTE_RE.test(lines[i])) {
+        quoteLines.push(lines[i].replace(QUOTE_RE, ""));
         i++;
       }
       const alertMatch = quoteLines[0]?.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
@@ -222,11 +265,11 @@ export function renderMarkdown(source, { addHeadingIds = false } = {}) {
     }
 
     // Unordered list (including task list items: - [ ] / - [x])
-    if (/^\s*[-*•]\s+/.test(line)) {
+    if (UL_RE.test(line)) {
       const ul = el("ul", null, "md-list");
-      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+      while (i < lines.length && UL_RE.test(lines[i])) {
         const li = el("li");
-        const content = lines[i].replace(/^\s*[-*•]\s+/, "");
+        const content = lines[i].replace(UL_RE, "");
         const task = content.match(/^\[([ xX])\]\s+(.*)$/);
         if (task) {
           li.className = "md-task-item";
@@ -248,11 +291,11 @@ export function renderMarkdown(source, { addHeadingIds = false } = {}) {
     }
 
     // Ordered list
-    if (/^\s*\d+[.)]\s+/.test(line)) {
+    if (OL_RE.test(line)) {
       const ol = el("ol", null, "md-list");
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+      while (i < lines.length && OL_RE.test(lines[i])) {
         const li = el("li");
-        appendInline(li, lines[i].replace(/^\s*\d+[.)]\s+/, ""));
+        appendInline(li, lines[i].replace(OL_RE, ""));
         ol.append(li);
         i++;
       }
@@ -260,19 +303,9 @@ export function renderMarkdown(source, { addHeadingIds = false } = {}) {
       continue;
     }
 
-    // Paragraph
-    const paraLines = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^\s*(`{3,}|~{3,})/.test(lines[i]) &&
-      !/^\s*#{1,4}\s+/.test(lines[i]) &&
-      !/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(lines[i]) &&
-      !/^\s*>\s?/.test(lines[i]) &&
-      !/^\s*[-*•]\s+/.test(lines[i]) &&
-      !/^\s*\d+[.)]\s+/.test(lines[i]) &&
-      !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
-    ) {
+    // Paragraph (always consumes at least the current line so the outer loop strictly advances)
+    const paraLines = [lines[i++]];
+    while (i < lines.length && !isBlockStart(lines, i)) {
       paraLines.push(lines[i]);
       i++;
     }
