@@ -491,6 +491,18 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       if (worker.heartbeat_at) meta.append(el("span", "Heartbeat " + worker.heartbeat_at));
       host.append(meta);
 
+      const logBtn = el("button", "Open live terminal log", "action");
+      logBtn.type = "button";
+      logBtn.onclick = () => {
+        workspace.openSurface(
+          "sortie-term:" + worker.pid,
+          "Log · " + worker.pid,
+          { kind: "terminal", mode: "sortie", pid: worker.pid },
+          { tooltip: `Live log for worker ${worker.pid}`, sessionOwned: true }
+        );
+      };
+      host.append(logBtn);
+
       if (worker.blocked_reason) {
         const banner = el("div", null, "boundary-banner");
         banner.append(el("strong", "Blocked reason"), el("p", worker.blocked_reason));
@@ -1244,7 +1256,12 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
               if (Array.isArray(res.artifacts) && res.artifacts.length) {
                 const artRow = el("div", null, "inline-actions");
                 for (const art of res.artifacts) {
-                  const dl = el("button", `Download ${art.name} (${art.size} B)`, "action");
+                  const openBtn = el("button", `Open ${art.name}`, "action accent");
+                  openBtn.type = "button";
+                  openBtn.onclick = () => {
+                    workspace.openArtifact?.(art, () => getSession());
+                  };
+                  const dl = el("button", `Download (${art.size} B)`, "action");
                   dl.type = "button";
                   dl.onclick = async () => {
                     try {
@@ -1259,7 +1276,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
                       notice("Download failed: " + err.message);
                     }
                   };
-                  artRow.append(dl);
+                  artRow.append(openBtn, dl);
                 }
                 outWrap.append(artRow);
               }

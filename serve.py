@@ -58,7 +58,13 @@ EVENTS = {
     "error",
     "worker_error",
 }
-SOURCES = frozenset(p.name for p in ROOT.iterdir() if p.is_file() and p.suffix in {".js", ".html"})
+SOURCES = frozenset(
+    p.name
+    for base in (ROOT, ROOT / "surfaces")
+    if base.is_dir()
+    for p in base.iterdir()
+    if p.is_file() and p.suffix in {".js", ".html"}
+)
 ERROR_NAMES = frozenset({
     "Error",
     "TypeError",
@@ -106,6 +112,15 @@ ROUTES = {
     "capabilities",
     "attachments",
     "artifacts",
+    "files",
+    "files/tree",
+    "files/read",
+    "files/raw",
+    "files/write",
+    "terminal",
+    "terminal/sessions",
+    "browser",
+    "browser/tabs",
     "bug",
     "client/surface",
     "egress/grant",
@@ -477,7 +492,9 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
-                "manifest-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https:; "
+                "font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' blob:; "
+                "manifest-src 'self'; "
+                "connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https: wss:; "
                 "form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
             )
         super().end_headers()

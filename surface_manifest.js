@@ -66,10 +66,10 @@ export const ACTIVE_SPACE_SURFACE_MANIFEST = Object.freeze({
     },
     {
       id: "explorer",
-      label: "Explorer",
-      location: "Right Rail",
-      summary: "Read-only local folder and file preview on this device.",
-      actions: ["Open folder or files", "Preview text/images"],
+      label: "Explorer & Surfaces",
+      location: "Right Rail & Stage",
+      summary: "Edit/preview workbench & local docs (.md, .adoc, .pdf, .json, .html), terminal, browser.",
+      actions: ["Edit/preview docs", "Open Terminal/Browser", "Ask EVI", "Fullscreen"],
     },
     {
       id: "settings",
@@ -80,10 +80,11 @@ export const ACTIVE_SPACE_SURFACE_MANIFEST = Object.freeze({
     },
   ],
   shortcuts: [
-    { keys: "Ctrl/Cmd+K", action: "Open or close Settings" },
-    { keys: "F", action: "Toggle fullscreen terrain focus mode" },
-    { keys: "Esc", action: "Step back: focus → drawer → dock → tab → Home" },
-    { keys: "Enter", action: "Send chat message (Shift+Enter for newline)" },
+    { keys: "Ctrl/Cmd+K", action: "Open/close Settings" },
+    { keys: "F / Ctrl+Shift+F", action: "Maximize active tab (Alt+F terrain)" },
+    { keys: "Ctrl/Cmd+S", action: "Save active document" },
+    { keys: "Esc", action: "Exit fullscreen, drawer, dock, or tab" },
+    { keys: "Enter", action: "Send chat message (Shift+Enter newline)" },
   ],
   quick_tasks: [
     {

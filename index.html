@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#141822">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https:; form-action 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' blob:; manifest-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https: wss:; form-action 'none'; base-uri 'none'">
   <title>EVI // Active Space</title>
   <link rel="icon" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon-180.png">
@@ -36,6 +36,12 @@
     <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.8"/><path d="m16.2 16.2 4.3 4.3"/></symbol>
     <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="1"/><path d="M5 15H4V4h11v1"/></symbol>
     <symbol id="bug" viewBox="0 0 24 24"><path d="M9 9h6v7a3 3 0 0 1-6 0V9Zm1-4h4l1 4H9l1-4ZM4 11h5m6 0h5M5 16l4-2m6 0 4 2M6 6l3 3m9-3-3 3"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="m7 9 3.5 3L7 15m5 0h5"/></symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.5 12h17M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5V3Zm3 0v6h7V3M8 21v-7h8v7"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4m-5.5 2 3-12"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="os-full" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.8"/><path d="M7 9V7h2m6 0h2v2m0 6v2h-2m-6 0H7v-2"/></symbol>
   </svg>
 
   <div id="terrain" aria-hidden="true">
@@ -176,8 +182,10 @@
     <div class="tab-row">
       <button class="icon" id="side-open" aria-label="Chat, missions and memory" aria-expanded="false" aria-controls="side"><svg><use href="#side-icon"/></svg></button>
       <button class="icon home-btn current" id="home-btn" type="button" aria-label="Home" title="Home" aria-current="page"><svg><use href="#plus"/></svg></button>
+      <button class="icon launcher-btn" id="open-terminal-btn" type="button" aria-label="Open Terminal" title="Open Terminal in Active Space" hidden><svg><use href="#terminal"/></svg></button>
+      <button class="icon launcher-btn" id="open-browser-btn" type="button" aria-label="Open Browser" title="Open Browser in Active Space" hidden><svg><use href="#globe"/></svg></button>
       <nav id="tabs" class="tabs" aria-label="Open tabs"></nav>
-      <button class="icon" id="enlarge" aria-label="Expand terrain" aria-pressed="false" title="Expand terrain (F)"><svg><use href="#expand"/></svg></button>
+      <button class="icon" id="enlarge" aria-label="Maximize Active Space" aria-pressed="false" title="Maximize Active Space (F / Ctrl+Shift+F)"><svg><use href="#expand"/></svg></button>
     </div>
 
     <aside class="left" id="side" aria-label="Spaces">
@@ -191,6 +199,7 @@
           </div>
           <p id="chat-status" class="status-note" role="status"></p>
           <form id="composer" class="compose" autocomplete="off">
+            <div id="chat-context-strip" class="chat-context-strip" hidden></div>
             <div class="entry">
               <textarea id="draft" rows="1" maxlength="32768" aria-label="Chat draft" placeholder="Link a node to chat…" disabled></textarea>
               <button id="bug-btn" class="icon" type="button" title="Report bug or export 24h logs (/bug)" aria-label="Report bug or export logs" disabled><svg><use href="#bug"/></svg></button>
@@ -269,6 +278,7 @@
         </div>
 
         <div id="mount" hidden></div>
+        <div id="stage-deck" hidden></div>
         <article id="reader" tabindex="0" hidden></article>
       </div>
     </section>
@@ -292,17 +302,30 @@
       </section>
 
       <section id="Explorer" hidden>
-        <div class="explorer-actions">
-          <button class="action" id="choose" type="button"><svg><use href="#folder"/></svg>Open folder</button>
-          <button class="action" id="choose-files" type="button"><svg><use href="#page"/></svg>Open files</button>
+        <div id="wb-explorer-section" class="explorer-section" hidden>
+          <div class="explorer-section-head">
+            <span class="caps">Mounted Workbenches</span>
+            <button class="icon" id="refresh-wb-tree" type="button" title="Refresh workbench files" aria-label="Refresh workbench files"><svg><use href="#refresh"/></svg></button>
+          </div>
+          <p class="drawer-note">Shared with EVI (<code>fs_read</code>). Protected files (<code>.creds</code>, <code>.env</code>) stay hidden.</p>
+          <div id="wb-tree"></div>
         </div>
-        <input type="file" id="picker" webkitdirectory multiple hidden>
-        <input type="file" id="file-picker" multiple hidden>
-        <p class="drawer-note">Read-only on this device. Nothing is uploaded. Text up to 1 MiB, images up to 12 MiB.</p>
-        <div id="folder-name" class="caps"></div>
-        <div id="tree"></div>
-        <button class="action" id="disconnect-folder" type="button" hidden>Close folder</button>
-        <p id="file-status" class="status-note" role="status"></p>
+        <div class="explorer-section">
+          <div class="explorer-section-head">
+            <span class="caps">Local Device</span>
+          </div>
+          <div class="explorer-actions">
+            <button class="action" id="choose" type="button"><svg><use href="#folder"/></svg>Open folder</button>
+            <button class="action" id="choose-files" type="button"><svg><use href="#page"/></svg>Open files</button>
+          </div>
+          <input type="file" id="picker" webkitdirectory multiple hidden>
+          <input type="file" id="file-picker" multiple hidden>
+          <p class="drawer-note">Local edit &amp; preview (.md, .adoc, .pdf, .json, .html, code, images). Nothing uploads unless you click Ask EVI.</p>
+          <div id="folder-name" class="caps"></div>
+          <div id="tree"></div>
+          <button class="action" id="disconnect-folder" type="button" hidden>Close folder</button>
+          <p id="file-status" class="status-note" role="status"></p>
+        </div>
       </section>
     </aside>
 
@@ -386,7 +409,7 @@
       <small id="quiet" hidden>Motion reduced by system preference.</small>
       <footer>
         <button class="action" id="reset" type="button">Reset</button>
-        <button class="action" id="focus-mode" type="button">Expand terrain <kbd>F</kbd></button>
+        <button class="action" id="focus-mode" type="button">Expand terrain <kbd>Alt+F</kbd></button>
       </footer>
       <a class="hud-link" href="/hud.html" target="_blank" rel="noopener noreferrer">Open classic HUD ↗</a>
     </section>
