@@ -247,6 +247,8 @@ export function createOnboarding({
   let pollTimer = 0;
   let pollGen = 0;
   let pollStartedAt = 0;
+  let connectPollTimer = 0;
+  let connectPollGen = 0;
 
   const initialState = () => ({
     starting: false,
@@ -255,6 +257,9 @@ export function createOnboarding({
     connectUrl: initialNodeUrl || prefs.activeProfile().url || "http://127.0.0.1:7700",
     connectNote: "",
     connectNoteKind: "",
+    connectBackStep: "splash",
+    connectProfile: "",
+    connectAutoDetect: true,
     pendingRemote: null,
 
     operatorName: "",
@@ -330,6 +335,37 @@ export function createOnboarding({
     pollGen++;
   }
 
+  function stopConnectPoll() {
+    if (connectPollTimer) {
+      clearTimeout(connectPollTimer);
+      connectPollTimer = 0;
+    }
+    connectPollGen++;
+  }
+
+  function isLoopbackUrl(raw) {
+    try {
+      const u = new URL(String(raw || "").trim());
+      return u.protocol === "http:" && ["127.0.0.1", "localhost"].includes(u.hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  function inferConnectProfile(rawUrl, explicitProfile = "") {
+    if (explicitProfile === "work" || explicitProfile === "personal") return explicitProfile;
+    try {
+      const u = new URL(String(rawUrl || "").trim());
+      if (["127.0.0.1", "localhost"].includes(u.hostname)) {
+        if (u.port === "7701") return "work";
+        if (u.port === "7700") return "personal";
+      }
+    } catch {
+      // Ignore unparseable partial URL while typing.
+    }
+    return "";
+  }
+
   function wipeDomSecrets() {
     for (const input of overlay.querySelectorAll('input[type="password"]')) {
       input.value = "";
@@ -345,6 +381,7 @@ export function createOnboarding({
 
   function resetSession() {
     stopChatgptPoll();
+    stopConnectPoll();
     wipeSecrets();
     setup = null;
     completedInSession = false;
@@ -374,9 +411,10 @@ export function createOnboarding({
             : setup.node_profile === "work"
               ? "#b19afd"
               : "#f1ce65";
+        if (active) prefs.previewColor(state.accentColor);
       }
       if (!state.nodeNameCustomized) {
-        state.nodeName = setup.node_profile === "work" ? "Work" : "Personal";
+        state.nodeName = setup.node_profile === "work" ? "" : "Personal";
       }
       if (!state.modelModeCustomized && !setup.connected) {
         state.modelMode = setup.node_profile === "work" ? "custom" : "chatgpt";
@@ -405,7 +443,8 @@ export function createOnboarding({
     }
     if (typeof setup.node_name === "string" && setup.node_name.trim()) {
       const cleanedNode = setup.node_name.trim().slice(0, 24);
-      if (setup.onboarding_complete || cleanedNode !== "Workstation Node") {
+      const isDefaultFreshWork = !setup.onboarding_complete && setup.node_profile === "work" && cleanedNode === "Work";
+      if (setup.onboarding_complete || (cleanedNode !== "Workstation Node" && !isDefaultFreshWork)) {
         state.nodeName = cleanedNode;
       }
     }
@@ -448,9 +487,11 @@ export function createOnboarding({
     }
   }
 
-  function show(targetStep = "splash", { note = "", noteKind = "", url = "" } = {}) {
+  function show(targetStep = "splash", { note = "", noteKind = "", url = "", profile = "", autoDetect = true } = {}) {
     active = true;
     if (url) state.connectUrl = url;
+    state.connectProfile = profile === "work" || profile === "personal" ? profile : "";
+    state.connectAutoDetect = autoDetect !== false;
     if (note) {
       state.connectNote = note;
       state.connectNoteKind = noteKind || "warn";
@@ -468,6 +509,7 @@ export function createOnboarding({
 
   function hide() {
     stopChatgptPoll();
+    stopConnectPoll();
     wipeSecrets();
     active = false;
     overlay.hidden = true;
@@ -492,7 +534,10 @@ export function createOnboarding({
 
   function goToStep(nextStep) {
     if (nextStep !== "model") stopChatgptPoll();
-    if (nextStep !== "connect") state.pendingRemote = null;
+    if (nextStep !== "connect") {
+      stopConnectPoll();
+      state.pendingRemote = null;
+    }
     step = nextStep;
     overlay.dataset.step = nextStep;
     render();
@@ -635,6 +680,9 @@ export function createOnboarding({
     manual.onclick = () => {
       state.connectNote = "";
       state.connectNoteKind = "";
+      state.connectBackStep = "splash";
+      state.connectProfile = "";
+      state.connectAutoDetect = false;
       goToStep("connect");
     };
 
@@ -648,6 +696,8 @@ export function createOnboarding({
 
   // ---- Screen 0b: Inline Connect Local Node ----
   function renderConnect() {
+    stopConnectPoll();
+    const targetProfile = inferConnectProfile(state.connectUrl, state.connectProfile);
     const card = el("div", null, "ob-card ob-card-narrow");
     const eyebrow = el("div", null, "domain caps");
     eyebrow.append(makeMark(), el("span", "Local session"));
@@ -668,7 +718,9 @@ export function createOnboarding({
     urlInput.value = state.connectUrl;
     urlInput.disabled = state.connecting;
     urlInput.oninput = () => {
+      stopConnectPoll();
       state.connectUrl = urlInput.value;
+      state.connectProfile = "";
     };
     urlLabel.append(urlInput);
 
@@ -678,8 +730,11 @@ export function createOnboarding({
     tokenInput.type = "password";
     tokenInput.required = true;
     tokenInput.autocomplete = "off";
-    tokenInput.placeholder = "Paste token from ui.token";
+    tokenInput.placeholder = "Auto-detected locally, or paste from ui.token";
     tokenInput.disabled = state.connecting;
+    tokenInput.oninput = () => {
+      if (tokenInput.value) stopConnectPoll();
+    };
     tokenLabel.append(tokenInput);
 
     const status = el("p", state.connectNote, "status-note" + (state.connectNoteKind ? " " + state.connectNoteKind : ""));
@@ -713,6 +768,7 @@ export function createOnboarding({
     }
 
     async function performManualConnect(origin, token) {
+      stopConnectPoll();
       state.connecting = true;
       state.connectNote = "Connecting to node…";
       state.connectNoteKind = "";
@@ -767,7 +823,9 @@ export function createOnboarding({
     backBtn.disabled = state.connecting;
     backBtn.onclick = () => {
       state.pendingRemote = null;
-      goToStep("splash");
+      const target = state.connectBackStep === "node" && getSession()?.online ? "node" : "splash";
+      state.connectBackStep = "splash";
+      goToStep(target);
     };
 
     const retryBtn = el("button", "Retry auto-detect", "action");
@@ -775,14 +833,17 @@ export function createOnboarding({
     retryBtn.type = "button";
     retryBtn.disabled = state.connecting;
     retryBtn.onclick = async () => {
+      stopConnectPoll();
+      const wantProfile = state.connectProfile || (inferConnectProfile(state.connectUrl) === "work" ? "work" : "");
       state.connecting = true;
       state.connectNote = "Checking for local node…";
       state.connectNoteKind = "";
       renderConnect();
-      const boot = await tryLocalBootstrap();
+      const boot = await tryLocalBootstrap(wantProfile);
       if (!boot) {
+        const startCmd = wantProfile === "work" ? "evi-app --work" : "evi-app";
         state.connecting = false;
-        state.connectNote = "No local ui.token detected. Start node with: evi up --ui";
+        state.connectNote = `No local ui.token detected. Start node with: ${startCmd}`;
         state.connectNoteKind = "warn";
         renderConnect();
         return;
@@ -801,11 +862,13 @@ export function createOnboarding({
     actions.append(backBtn, rightGroup);
 
     const hint = el("p", null, "ob-hint");
+    const startCmd = targetProfile === "work" ? "evi --work up --ui" : "evi up --ui";
+    const tokenHintPath = targetProfile === "work" ? "~/.evi-work/runtime/ui.token" : "~/.evi/runtime/ui.token";
     hint.append(
-      "Start node with: ",
-      el("code", "evi up --ui"),
-      " · Read token from ",
-      el("code", "~/.evi/runtime/ui.token")
+      "Loopback tokens are detected automatically once the node is running (",
+      el("code", startCmd),
+      "). Manual fallback: ",
+      el("code", tokenHintPath)
     );
 
     form.append(urlLabel, tokenLabel, remoteBox, status, actions);
@@ -814,6 +877,42 @@ export function createOnboarding({
 
     if (!state.connecting && !state.pendingRemote) {
       requestAnimationFrame(() => tokenInput.focus());
+      if (
+        state.connectAutoDetect &&
+        ["127.0.0.1", "localhost"].includes(location.hostname) &&
+        isLoopbackUrl(state.connectUrl)
+      ) {
+        const myGen = ++connectPollGen;
+        const explicitProfile = state.connectProfile;
+        const expectedOrigin = nodeOrigin(state.connectUrl);
+        const tick = async () => {
+          if (!active || step !== "connect" || myGen !== connectPollGen || state.connecting || state.pendingRemote) {
+            return;
+          }
+          if (tokenInput.value.trim()) return;
+          const boot = await tryLocalBootstrap(explicitProfile);
+          if (!active || step !== "connect" || myGen !== connectPollGen || state.connecting || tokenInput.value.trim()) {
+            return;
+          }
+          if (boot && (!explicitProfile || boot.origin === expectedOrigin)) {
+            state.connectUrl = boot.origin;
+            const res = await connectNode(boot.origin, boot.token, { silent: true });
+            if (!active || step !== "connect" || myGen !== connectPollGen) return;
+            if (res.ok) {
+              if (res.setup) hydrateFromSetup(res.setup);
+              if (shouldRequireOnboarding(res.setup)) {
+                goToStep("node");
+              } else {
+                hide();
+                onExitToActiveSpace?.();
+              }
+              return;
+            }
+          }
+          connectPollTimer = setTimeout(tick, 2000);
+        };
+        connectPollTimer = setTimeout(tick, 2000);
+      }
     }
   }
 
@@ -1823,8 +1922,10 @@ export function createOnboarding({
         if (state.nodeProfile === item.id) return;
         const connectedProfile = setup?.node_profile;
         const currentSession = getSession();
-        // Keep Personal (~/.evi:7700) and Work (~/.evi-work:7701) nodes strictly isolated:
-        // switching profile on a running node connects to that profile's node rather than reconfiguring in-place.
+        const isConfiguredNode = Boolean(setup?.onboarding_complete || setup?.connected);
+        // If a sibling node for the requested profile is already running, connect to it seamlessly.
+        // If the current node is already configured, never convert it in place — route to the sibling node.
+        // On a brand-new unconfigured first-run node, allow configuring it directly as Personal or Work.
         if (currentSession?.online && connectedProfile && item.id !== connectedProfile) {
           const targetPort = item.id === "work" ? 7701 : 7700;
           const targetOrigin = `http://127.0.0.1:${targetPort}`;
@@ -1837,19 +1938,25 @@ export function createOnboarding({
               return;
             }
           }
-          const cmdHint = item.id === "work" ? "evi --work up --ui" : "evi up --ui";
-          state.connectUrl = targetOrigin;
-          state.connectNote = `${item.title} runs on an isolated node (${item.meta}). Start it with \`${cmdHint}\` or connect manually below.`;
-          state.connectNoteKind = "warn";
-          goToStep("connect");
-          return;
+          if (isConfiguredNode) {
+            const appHint = item.id === "work" ? "evi-app --work" : "evi-app --personal";
+            const cliHint = item.id === "work" ? "evi --work up --ui" : "evi up --ui";
+            state.connectUrl = targetOrigin;
+            state.connectBackStep = "node";
+            state.connectProfile = item.id;
+            state.connectAutoDetect = true;
+            state.connectNote = `${item.title} runs on an isolated node (${item.meta}). Start it with \`${appHint}\` (or \`${cliHint}\`) — the token will be picked up automatically.`;
+            state.connectNoteKind = "warn";
+            goToStep("connect");
+            return;
+          }
         }
         state.nodeProfile = item.id;
         state.briefRoleOrOcc = "";
         state.briefGoals = [];
         state.briefStyle = "";
         if (!state.nodeNameCustomized) {
-          state.nodeName = item.title;
+          state.nodeName = item.id === "work" ? "" : item.title;
         }
         if (!state.accentCustomized) {
           state.accentColor = item.color;
@@ -1859,20 +1966,24 @@ export function createOnboarding({
           state.modelMode = item.id === "work" ? "custom" : "chatgpt";
         }
         renderNodeStep();
+        if (item.id === "work" && !state.nodeNameCustomized) {
+          requestAnimationFrame(() => $("ob-node-name")?.focus());
+        }
       };
       profileGrid.append(btn);
     }
     profileWrap.append(profileGrid);
 
-    // Node name + accent colour
-    const nodeField = el("label", "Node display name", "ob-field");
+    // Node / company name + accent colour
+    const isWorkProfile = state.nodeProfile === "work";
+    const nodeField = el("label", isWorkProfile ? "Company / workspace name" : "Node display name", "ob-field");
     const nodeInput = el("input");
     nodeInput.id = "ob-node-name";
     nodeInput.type = "text";
     nodeInput.maxLength = 24;
-    nodeInput.required = true;
+    nodeInput.required = false;
     nodeInput.autocomplete = "off";
-    nodeInput.placeholder = state.nodeProfile === "work" ? "Work" : "Personal";
+    nodeInput.placeholder = isWorkProfile ? "e.g. Acme Corp" : "Personal";
     nodeInput.value = state.nodeName;
     nodeInput.oninput = () => {
       state.nodeName = nodeInput.value;
@@ -1880,6 +1991,11 @@ export function createOnboarding({
       errNote.textContent = "";
     };
     nodeField.append(nodeInput);
+    if (isWorkProfile) {
+      nodeField.append(
+        el("small", 'Shown next to the EVI mark (e.g. EVI // ACME CORP). Leave blank to use "Work".', "ob-field-note")
+      );
+    }
 
     const colorWrap = el("div", null, "ob-field");
     const colorHead = el("div", null, "ob-field-head");
@@ -1904,8 +2020,9 @@ export function createOnboarding({
 
     for (const [label, color] of Object.entries(prefs.SWATCHES)) {
       const btn = el("button", null, "ob-swatch");
+      const partner = typeof prefs.partnerColor === "function" ? prefs.partnerColor(color) : color;
       btn.type = "button";
-      btn.style.backgroundColor = color;
+      btn.style.background = `linear-gradient(135deg, ${partner} 50%, ${color} 50%)`;
       btn.title = label;
       btn.setAttribute("aria-label", label);
       btn.setAttribute("aria-pressed", String(color.toLowerCase() === state.accentColor.toLowerCase()));

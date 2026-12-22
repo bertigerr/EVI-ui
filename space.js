@@ -73,7 +73,9 @@ const prefs = createPrefs({
         const cmdHint = targetKey === "work" ? "evi --work up --ui" : "evi up --ui";
         onboarding?.show("connect", {
           url: targetProfile.url,
-          note: `Start the ${targetProfile.label} node with \`${cmdHint}\`, or connect manually below.`,
+          profile: targetKey,
+          autoDetect: true,
+          note: `Start the ${targetProfile.label} node with \`${cmdHint}\` — Active Space will connect automatically once it is up.`,
           noteKind: "warn",
         });
       }
@@ -1136,7 +1138,7 @@ $("rotate-token").onclick = () => {
       $("scope-panel").hidePopover();
       const note = "Session token rotated. Read the new token from: " + (res.token_path || "runtime/ui.token");
       reset(note);
-      onboarding?.show("connect", { note, noteKind: "warn" });
+      onboarding?.show("connect", { note, noteKind: "warn", autoDetect: false });
     } catch (err) {
       handleError(s, err);
     }
