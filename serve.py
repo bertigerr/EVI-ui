@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
+import errno
 import functools
 import http.server
 import json
@@ -646,15 +647,42 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _HUDHandler.trace = None
 
-    server = create_server(
-        args.port,
-        evi_home=evi_home,
-        no_auto_link=bool(args.no_auto_link),
-        node_origin=node_origin,
-        trace=logger,
-        allow_profile_switch=not (explicit_home or bool(args.profile) or bool(args.node.strip())),
-        default_profile=chosen_profile,
-    )
+    try:
+        server = create_server(
+            args.port,
+            evi_home=evi_home,
+            no_auto_link=bool(args.no_auto_link),
+            node_origin=node_origin,
+            trace=logger,
+            allow_profile_switch=not (explicit_home or bool(args.profile) or bool(args.node.strip())),
+            default_profile=chosen_profile,
+        )
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            print(
+                f"Error: 127.0.0.1:{args.port} is already in use. "
+                "Stop the existing EVI-ui instance (e.g. `evi-app stop`) or pass --port.",
+                file=sys.stderr,
+            )
+        else:
+            print(f"Error: failed to bind 127.0.0.1:{args.port}: {exc}", file=sys.stderr)
+        return 1
+
+    ui_pid_path: Path | None = None
+    try:
+        rt_dir = evi_home / "runtime"
+        if not rt_dir.is_symlink():
+            rt_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            cand = rt_dir / "ui.pid"
+            if not cand.is_symlink():
+                payload = json.dumps({"pid": os.getpid(), "port": int(server.server_address[1])}) + "\n"
+                fd = os.open(cand, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+                ui_pid_path = cand
+    except OSError:
+        ui_pid_path = None
+
     stop_started = threading.Event()
 
     def _request_shutdown(*_args: object) -> None:
@@ -665,6 +693,8 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, _request_shutdown)
     signal.signal(signal.SIGINT, _request_shutdown)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, _request_shutdown)
     if logger:
         logger.info(
             json.dumps(
@@ -696,6 +726,10 @@ def main(argv: list[str] | None = None) -> int:
         print("\nStopped EVI-ui.", flush=True)
     finally:
         server.server_close()
+        if ui_pid_path is not None:
+            with contextlib.suppress(OSError):
+                if ui_pid_path.is_file() and f'"pid": {os.getpid()}' in ui_pid_path.read_text(encoding="utf-8"):
+                    ui_pid_path.unlink(missing_ok=True)
     return 0
 
 
