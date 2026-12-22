@@ -15,17 +15,66 @@ import json
 import logging
 import logging.handlers
 import os
+import signal
 import sys
+import threading
 import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 TRACE_PATH = "/_ui/verbose"
-EVENTS = {"open", "perf", "api", "stream_closed", "snapshot", "turn_start", "first_text",
-          "turn_done", "turn_error", "tool_start", "tool_end", "error", "worker_error"}
-ROUTES = {"events", "messages", "tasks", "diffs", "memory", "skills", "chat", "chat/cancel"}
-COUNTERS = {"at", "ms", "status", "event_id", "width", "height", "moving", "long_tasks",
-            "max_task_ms", "slow_frames", "max_frame_ms", "max_input_ms"}
+EVENTS = {
+    "open",
+    "perf",
+    "api",
+    "stream_closed",
+    "snapshot",
+    "turn_start",
+    "thinking_delta",
+    "first_text",
+    "turn_done",
+    "turn_error",
+    "tool_start",
+    "tool_end",
+    "epoch_rotated",
+    "model_switched",
+    "error",
+    "worker_error",
+}
+ROUTES = {
+    "state",
+    "events",
+    "messages",
+    "tasks",
+    "diffs",
+    "memory",
+    "skills",
+    "skills/run",
+    "chat",
+    "chat/cancel",
+    "models",
+    "models/probe",
+    "models/select",
+    "rotate",
+    "session/rotate",
+    "pilot-log",
+    "workers",
+    "setup",
+}
+COUNTERS = {
+    "at",
+    "ms",
+    "status",
+    "event_id",
+    "width",
+    "height",
+    "moving",
+    "long_tasks",
+    "max_task_ms",
+    "slow_frames",
+    "max_frame_ms",
+    "max_input_ms",
+}
 
 
 def trace_rows(raw: bytes) -> list[str]:
@@ -38,7 +87,7 @@ def trace_rows(raw: bytes) -> list[str]:
     for event in events:
         if not isinstance(event, dict) or event.get("kind") not in EVENTS:
             raise ValueError("Invalid trace event")
-        row = {"ts": ts, "kind": event["kind"]}
+        row: dict[str, object] = {"ts": ts, "kind": event["kind"]}
         if event.get("route") in ROUTES:
             row["route"] = event["route"]
         for key in COUNTERS:
@@ -65,8 +114,10 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_error(404)
         host = self.headers.get("Host", "")
         port = self.server.server_address[1]
-        if (host not in {f"127.0.0.1:{port}", f"localhost:{port}"}
-                or self.headers.get("Origin") != f"http://{host}"):
+        if (
+            host not in {f"127.0.0.1:{port}", f"localhost:{port}"}
+            or self.headers.get("Origin") != f"http://{host}"
+        ):
             return self.send_error(403)
         if self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers:
             return self.send_error(415)
@@ -98,8 +149,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Serve EVI Active Space locally on 127.0.0.1.")
     parser.add_argument("--port", type=int, default=8787, help="Loopback port (default: 8787)")
     parser.add_argument("--open", action="store_true", help="Open the HUD in the default browser")
-    parser.add_argument("--verbose", "-verbose", action="store_true",
-                        help="Log local UI timings to EVI_HOME/logs/ui-verbose.jsonl")
+    parser.add_argument(
+        "--verbose",
+        "-verbose",
+        action="store_true",
+        help="Log local UI timings to EVI_HOME/logs/ui-verbose.jsonl",
+    )
     parser.add_argument(
         "--node",
         default="",
@@ -121,18 +176,33 @@ def main(argv: list[str] | None = None) -> int:
         logger = logging.getLogger("evi.ui")
         logger.setLevel(logging.INFO)
         logger.propagate = False
-        logger.addHandler(logging.handlers.RotatingFileHandler(
-            path, maxBytes=4 * 1024 * 1024, backupCount=1, encoding="utf-8"
-        ))
+        logger.addHandler(
+            logging.handlers.RotatingFileHandler(
+                path, maxBytes=4 * 1024 * 1024, backupCount=1, encoding="utf-8"
+            )
+        )
         path.chmod(0o600)
         _HUDHandler.trace = logger
         print(f"UI timings: {path}", flush=True)
 
     handler = functools.partial(_HUDHandler, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler)
+    stop_started = threading.Event()
+
+    def _request_shutdown(*_args: object) -> None:
+        if stop_started.is_set():
+            return
+        stop_started.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _request_shutdown)
+    signal.signal(signal.SIGINT, _request_shutdown)
     if _HUDHandler.trace:
-        _HUDHandler.trace.info(json.dumps({"ts": datetime.datetime.now(datetime.UTC).isoformat(),
-                                          "kind": "server_start"}))
+        _HUDHandler.trace.info(
+            json.dumps(
+                {"ts": datetime.datetime.now(datetime.UTC).isoformat(), "kind": "server_start"}
+            )
+        )
     url = f"http://127.0.0.1:{args.port}/"
     if args.node.strip():
         from urllib.parse import urlencode
@@ -146,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.open:
         webbrowser.open(url)
     try:
-        server.serve_forever()
+        server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
         print("\nStopped EVI-ui.", flush=True)
     finally:

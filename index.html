@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#191d23">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src http://127.0.0.1:* http://localhost:* https:; form-action 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; connect-src http://127.0.0.1:* http://localhost:* https:; form-action 'none'; base-uri 'none'">
   <title>EVI // Active Space</title>
   <link rel="icon" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon-180.png">
@@ -14,124 +14,367 @@
   <script type="module" src="space.js"></script>
 </head>
 <body>
-  <svg width="0" height="0" aria-hidden="true" class="icons">
-    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
-    <symbol id="pop" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M2 12h19m-8-8 8 8-8 8"/></symbol>
-    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4M4 4l3 3m10 10 3 3M4 20l3-3M17 7l3-3"/></symbol>
-    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 15A10 10 0 0 1 9 3a9 9 0 0 0 12 12Z"/></symbol>
-    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 19V5h6l2 3h10v11Z"/></symbol>
-    <symbol id="menu" viewBox="0 0 24 24"><path d="M2 5h20M2 12h20M2 19h20"/></symbol>
-    <symbol id="split" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM10 4v16"/></symbol>
-    <symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
-    <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
-    <symbol id="document" viewBox="0 0 24 24"><path d="M5 2h10l4 4v16H5zM14 2v5h5"/></symbol>
-    <symbol id="stop" viewBox="0 0 24 24"><path fill="currentColor" d="M6 6h12v12H6z"/></symbol>
+  <svg aria-hidden="true" class="icons">
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="page" viewBox="0 0 24 24"><path d="M13.5 2.8H5.4v18.4h13.2V8zM13.5 3v5h5"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M2.5 5.5h7l2 2h10v12h-19z"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.7"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="shrink" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="in" viewBox="0 0 24 24"><path d="M5 19 19 5M5 6v13h13"/></symbol>
+    <symbol id="send-arrow" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5.25" y="5.25" width="13.5" height="13.5" rx="2.1"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.3"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2 2M17.4 17.4l2 2M4.6 19.4l2-2M17.4 6.6l2-2"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.7 14.7A9.2 9.2 0 0 1 9.3 3.3a9.2 9.2 0 1 0 11.4 11.4Z"/></symbol>
+    <symbol id="bars" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="side-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6L20 8.5M20 4v4.5h-4.5"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.8"/><path d="m16.2 16.2 4.3 4.3"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="1"/><path d="M5 15H4V4h11v1"/></symbol>
   </svg>
-  <canvas id="field" aria-hidden="true"></canvas>
-  <header id="bar">
-    <div class="brand"><strong>EVI<span>//</span></strong>
-      <button id="node" popovertarget="session">Offline</button>
-      <time id="clock"></time>
-      <button id="theme" aria-label="Switch to light theme"><svg><use href="#sun"/></svg></button>
-    </div>
-    <div id="monitor">
-      <span class="caps">Monitor</span>
-      <button popovertarget="session"><i id="stream-lamp"></i><span id="stream">Offline</span></button>
-      <button data-panel="mounts"><i id="mount-lamp"></i>Workbenches</button>
-      <button data-panel="workers"><i id="worker-lamp"></i>Agents</button>
-    </div>
-    <button id="model" popovertarget="telemetry"><i id="model-lamp"></i><span class="caps">Model</span><strong id="model-name">Not linked</strong></button>
-    <button id="settings" aria-label="Settings" title="Settings (Ctrl K)" popovertarget="options"><svg><use href="#menu"/></svg></button>
-  </header>
-  <div id="strip">
-    <button id="show-dock" aria-label="Chat, missions and memory" aria-controls="dock" aria-expanded="false"><svg><use href="#split"/></svg></button>
-    <nav id="tabs" aria-label="Open documents"><button id="home-tab" aria-current="page">Workspace</button></nav>
-    <button id="plus" data-panel="files" aria-label="Open a local file">+</button>
-    <button id="usage" popovertarget="telemetry">KV — · CTX —</button>
-    <button id="focus" aria-label="Expand terrain" title="Expand terrain (F)"><svg><use href="#expand"/></svg></button>
+
+  <div id="terrain" aria-hidden="true">
+    <canvas id="contours"></canvas>
+    <canvas id="dots"></canvas>
   </div>
+
+  <header class="top" aria-label="Instrument panel">
+    <div class="identity" role="group" aria-label="EVI, node, local time and theme">
+      <div class="logo" aria-label="EVI">EVI<span class="slashes"></span></div>
+      <div class="sep"></div>
+      <button id="scope" popovertarget="scope-panel" title="Node settings and visual profiles"><span id="scope-name">Personal</span></button>
+      <div class="sep"></div>
+      <div id="local" title="Local device time">
+        <time id="local-time"><span id="local-date"></span><span id="local-clock"></span></time>
+      </div>
+      <div class="sep"></div>
+      <button class="icon" id="theme" title="Switch to light theme" aria-label="Switch to light theme"><svg><use href="#sun"/></svg></button>
+    </div>
+    <div class="sep monitor-sep"></div>
+    <div class="monitor" role="group" aria-label="Resources Monitor" title="Resources Monitor">
+      <span class="caps">Monitor</span>
+      <button id="messengers" popovertarget="messengers-list"></button>
+      <div class="sep"></div>
+      <button id="workbenches" popovertarget="workbenches-list"></button>
+      <div class="sep"></div>
+      <button id="agents" popovertarget="agents-list"></button>
+    </div>
+    <div class="sep model-sep"></div>
+    <button id="model" popovertarget="root-panel" title="Model monitor and epoch controls">
+      <span class="model-top"><i class="led" id="root-led"></i><span class="caps">Model</span><strong id="model-label">Not linked</strong></span>
+      <span class="telemetry"><span id="epoch-text">Offline</span><span id="kv">KV —</span><span id="ctx">CTX —</span></span>
+    </button>
+    <div class="sep"></div>
+    <button class="icon" id="menu" aria-label="Settings" title="Settings · Ctrl K" popovertarget="tuning"><svg><use href="#bars"/></svg></button>
+  </header>
+
+  <div id="scope-panel" popover>
+    <h2>Node</h2>
+    <dl class="kv-grid">
+      <dt>Status</dt><dd id="session-status">Offline</dd>
+      <dt>Origin</dt><dd id="session-origin">No session</dd>
+      <dt>Telegram</dt><dd id="session-telegram">—</dd>
+    </dl>
+    <div class="profiles" role="group" aria-label="Visual profile">
+      <button id="profile-personal" data-profile="personal" aria-pressed="true">Personal</button>
+      <button id="profile-work" data-profile="work" aria-pressed="false">Work</button>
+    </div>
+    <label class="stack" for="profile-label">Profile label<input id="profile-label" maxlength="24" autocomplete="off" placeholder="Personal"></label>
+    <label class="stack" for="profile-url">Saved node URL<input id="profile-url" type="url" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7700"></label>
+    <label class="setting" for="accent"><span id="accent-label">Profile colour</span><output id="accent-value"></output><input type="color" id="accent"></label>
+    <div class="swatches" id="swatches"></div>
+    <div id="session-confirm" class="confirm-box" hidden>
+      <p id="session-confirm-text"></p>
+      <div class="confirm-actions">
+        <button class="action" id="session-confirm-cancel" type="button">Cancel</button>
+        <button class="action danger" id="session-confirm-ok" type="button">Confirm</button>
+      </div>
+    </div>
+    <footer class="panel-actions">
+      <button class="action" id="rotate-token" type="button" hidden>Rotate token</button>
+      <button class="action" id="leave" type="button">Link node</button>
+    </footer>
+    <small>Only display profiles and URLs stay in this browser. Session tokens stay in memory only.</small>
+  </div>
+
+  <div popover id="messengers-list"></div>
+  <div popover id="workbenches-list"></div>
+  <div popover id="agents-list"></div>
+
+  <div popover id="root-panel">
+    <header>
+      <h2>Model Monitor</h2>
+      <button class="icon" id="refresh-models" type="button" title="Refresh model catalog" aria-label="Refresh model catalog" disabled><svg><use href="#refresh"/></svg></button>
+    </header>
+    <dl class="kv-grid" id="model-details"></dl>
+    <label class="stack" for="choose-model">Active model<select id="choose-model" disabled></select></label>
+    <div id="model-switch-row" class="inline-actions" hidden>
+      <button class="action accent" id="apply-model" type="button">Switch &amp; rotate</button>
+    </div>
+    <details id="gateway-details" class="subpanel">
+      <summary>Gateway / Custom API</summary>
+      <label class="setting" for="gw-provider">Provider
+        <select id="gw-provider">
+          <option value="custom">Custom (auto-detect)</option>
+          <option value="openai_compat">OpenAI-compatible</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="gemini">Gemini</option>
+        </select>
+      </label>
+      <label class="stack" for="gw-url">Base URL<input id="gw-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://gateway.example/v1"></label>
+      <label class="stack" for="gw-key">API key (optional for same endpoint)<input id="gw-key" type="password" autocomplete="off" placeholder="Stored as 0600 runtime key on node"></label>
+      <div class="inline-actions">
+        <button class="action" id="gw-probe" type="button">Probe</button>
+      </div>
+      <p id="gw-status" class="status-note" role="status"></p>
+      <label class="stack" id="gw-model-row" for="gw-model" hidden>Discovered model<select id="gw-model"></select></label>
+      <div class="inline-actions" id="gw-apply-row" hidden>
+        <button class="action accent" id="gw-apply" type="button">Switch gateway &amp; rotate</button>
+      </div>
+    </details>
+    <details id="rotate-details" class="subpanel">
+      <summary>Epoch rotation</summary>
+      <label class="stack" for="rotate-note">Handoff note (optional)<input id="rotate-note" maxlength="240" autocomplete="off" placeholder="Milestone or focus change"></label>
+      <div class="inline-actions">
+        <button class="action" id="rotate-epoch" type="button" disabled>Rotate epoch</button>
+      </div>
+    </details>
+    <label class="setting" for="show-context">Show context usage<input type="checkbox" id="show-context" checked></label>
+    <p id="model-status" class="status-note" role="status"></p>
+  </div>
+
   <main>
-    <aside id="dock" aria-label="Spaces">
-      <section data-space="Chat">
-        <div id="chat" class="content">
-          <div id="thread" role="log" aria-label="Conversation">
+    <div class="tab-row">
+      <button class="icon" id="side-open" aria-label="Chat, missions and memory" aria-expanded="false" aria-controls="side"><svg><use href="#side-icon"/></svg></button>
+      <button class="icon home-btn current" id="home-btn" type="button" aria-label="Home" title="Home" aria-current="page"><svg><use href="#plus"/></svg></button>
+      <nav id="tabs" class="tabs" aria-label="Open tabs"></nav>
+      <button class="icon" id="enlarge" aria-label="Expand terrain" aria-pressed="false" title="Expand terrain (F)"><svg><use href="#expand"/></svg></button>
+    </div>
+
+    <aside class="left" id="side" aria-label="Spaces">
+      <section class="slot" data-space="Chat">
+        <div id="chat" class="space">
+          <div class="domain caps"><span class="mark"><i></i><i></i><i></i><i></i></span><span data-domain></span></div>
+          <div class="thread" id="thread" role="log" aria-label="Conversation">
             <div id="history"></div>
             <div id="pending" hidden></div>
             <div id="reply" hidden></div>
           </div>
-          <p id="chat-status" role="status"></p>
-          <form id="composer" autocomplete="off">
-            <textarea id="draft" rows="1" maxlength="32768" placeholder="Ask EVI…" aria-label="Message" disabled></textarea>
-            <button id="send" disabled aria-label="Send"><svg><use href="#arrow"/></svg></button>
+          <p id="chat-status" class="status-note" role="status"></p>
+          <form id="composer" class="compose" autocomplete="off">
+            <div class="entry">
+              <textarea id="draft" rows="1" maxlength="32768" aria-label="Chat draft" placeholder="Link a node to chat…" disabled></textarea>
+              <button id="send" class="icon" type="submit" title="Send" aria-label="Send" disabled><svg><use href="#send-arrow"/></svg></button>
+            </div>
+            <span id="scope-foot">OFFLINE</span>
           </form>
         </div>
       </section>
-      <section data-space="Missions"><div class="content" id="missions"></div></section>
-      <section data-space="Memory"><div class="content" id="memory"></div></section>
-    </aside>
-    <section id="stage" aria-label="Active Space">
-      <div id="welcome">
-        <div class="kicker caps">Local session</div>
-        <h1>Connect to EVI</h1>
-        <form id="connect" autocomplete="off">
-          <label>Node URL<input id="address" type="url" required spellcheck="false" placeholder="https://your-node.example" value="http://127.0.0.1:7700"></label>
-          <label>Session token<input id="token" type="password" required autocomplete="off" placeholder="Paste your UI token"></label>
-          <button class="action" id="link">Link node <svg><use href="#arrow"/></svg></button>
-          <p id="problem" role="alert"></p>
-        </form>
-        <div class="hint">Start the node with <code>evi up --ui</code>.<br>Use the token from <code>$EVI_HOME/runtime/ui.token</code>.</div>
-      </div>
-      <div id="overview" hidden>
-        <div class="kicker caps" id="epoch"></div>
-        <h1>Context usage</h1>
-        <div id="metric"><span id="percent"></span><small>%</small></div>
-        <button id="inspect" popovertarget="telemetry">Model details <svg><use href="#pop"/></svg></button>
-        <div id="activity">
-          <h2 class="caps">Activity</h2>
-          <button data-space-link="Missions"><span>Missions</span><small id="task-summary"></small><svg><use href="#pop"/></svg></button>
-          <button data-panel="workers"><span>Sortie</span><small id="worker-summary"></small><svg><use href="#pop"/></svg></button>
+
+      <section class="slot" data-space="Missions">
+        <div id="mission-body" class="space">
+          <h3>Missions</h3>
+          <div id="missions"></div>
+          <button id="discuss-mission" class="add" type="button" disabled><svg><use href="#plus"/></svg><span>Plan mission in Chat</span></button>
         </div>
-      </div>
-      <div id="center" hidden></div>
-      <article id="reader" tabindex="0" hidden></article>
-    </section>
-    <aside id="drawer" hidden>
-      <header><h2 class="caps" id="drawer-title"></h2><button id="close" aria-label="Close panel"><svg><use href="#cross"/></svg></button></header>
-      <div id="items"></div>
+      </section>
+
+      <section class="slot" data-space="Memory">
+        <div id="memory" class="space">
+          <h3>Memory</h3>
+          <form id="memory-search-form" class="mini-search" autocomplete="off">
+            <input id="memory-query" type="search" maxlength="200" placeholder="Search memory…" aria-label="Search memory" disabled>
+            <button id="memory-search-btn" class="icon" type="submit" title="Search local memory index" aria-label="Search memory" disabled><svg><use href="#search"/></svg></button>
+          </form>
+          <div id="memory-results"></div>
+          <div id="memory-items"></div>
+        </div>
+      </section>
     </aside>
-    <nav id="rail" aria-label="Panels">
-      <button data-panel="workers">Sortie <b id="active-count"></b></button>
-      <button data-panel="diffs">Artefacts <b id="diff-count"></b></button>
-      <button data-panel="files">Explorer <svg><use href="#folder"/></svg></button>
+
+    <section class="stage" aria-label="Active Space">
+      <div id="active" data-mode="home">
+        <div id="grain"></div>
+
+        <div id="welcome">
+          <div class="summary welcome-card">
+            <div class="domain caps"><span class="mark"><i></i><i></i><i></i><i></i></span><span>Local session</span></div>
+            <h1 class="welcome-title">Connect to EVI</h1>
+            <form id="connect" class="connect-form" autocomplete="off">
+              <label class="stack" for="address">Node URL
+                <input id="address" type="url" required spellcheck="false" placeholder="http://127.0.0.1:7700" value="http://127.0.0.1:7700">
+              </label>
+              <label class="stack" for="token">Session token
+                <input id="token" type="password" required autocomplete="off" placeholder="Paste token from ui.token">
+              </label>
+              <div id="remote-trust" class="confirm-box" hidden>
+                <p id="remote-trust-text"></p>
+                <div class="confirm-actions">
+                  <button class="action" id="remote-trust-cancel" type="button">Cancel</button>
+                  <button class="action accent" id="remote-trust-ok" type="button">Trust &amp; Link</button>
+                </div>
+              </div>
+              <button class="action accent" id="link" type="submit"><span>Link node</span><svg><use href="#send-arrow"/></svg></button>
+              <p id="problem" class="status-note warn" role="alert"></p>
+            </form>
+            <p class="hint">Start the local node with <code>evi up --ui</code> (or <code>--verbose</code>).<br>Read the ephemeral token from <code>$EVI_HOME/runtime/ui.token</code>. Tokens stay in RAM only.</p>
+          </div>
+        </div>
+
+        <div id="home" hidden>
+          <div class="summary">
+            <div class="domain caps"><span class="mark"><i></i><i></i><i></i><i></i></span><span data-domain></span></div>
+            <h1 id="subject">Context usage</h1>
+            <div class="metric"><span id="number">0<span>%</span></span><span id="delta">KV — · Epoch 1</span></div>
+            <div class="home-links">
+              <button class="source" id="inspect-model" type="button" popovertarget="root-panel"><span>Model &amp; epoch controls</span><svg><use href="#out"/></svg></button>
+              <button class="source" id="open-pilot-log" type="button"><span>Open Pilot Log</span><svg><use href="#out"/></svg></button>
+              <button class="source warn-link" id="quick-rotate" type="button" hidden><span>Rotation due · Rotate epoch</span><svg><use href="#out"/></svg></button>
+            </div>
+          </div>
+          <div class="activity">
+            <h2>Activity</h2>
+            <div id="activity-list"></div>
+          </div>
+        </div>
+
+        <div id="mount" hidden></div>
+        <article id="reader" tabindex="0" hidden></article>
+      </div>
+    </section>
+
+    <aside class="drawer" id="drawer" hidden>
+      <div class="drawer-head">
+        <h2 id="drawer-title"></h2>
+        <button class="icon" id="close-drawer" aria-label="Close panel"><svg><use href="#cross"/></svg></button>
+      </div>
+
+      <section id="Sortie" hidden>
+        <div id="sortie-list"></div>
+      </section>
+
+      <section id="Artefacts" hidden>
+        <div id="artefacts-list"></div>
+      </section>
+
+      <section id="Workbenches" hidden>
+        <div id="workbenches-drawer-list"></div>
+      </section>
+
+      <section id="Explorer" hidden>
+        <div class="explorer-actions">
+          <button class="action" id="choose" type="button"><svg><use href="#folder"/></svg>Open folder</button>
+          <button class="action" id="choose-files" type="button"><svg><use href="#page"/></svg>Open files</button>
+        </div>
+        <input type="file" id="picker" webkitdirectory multiple hidden>
+        <input type="file" id="file-picker" multiple hidden>
+        <p class="drawer-note">Read-only on this device. Nothing is uploaded. Text up to 1 MiB, images up to 12 MiB.</p>
+        <div id="folder-name" class="caps"></div>
+        <div id="tree"></div>
+        <button class="action" id="disconnect-folder" type="button" hidden>Close folder</button>
+        <p id="file-status" class="status-note" role="status"></p>
+      </section>
+    </aside>
+
+    <nav class="rail" aria-label="Side panels">
+      <button data-panel="Sortie" aria-controls="drawer" aria-expanded="false">Sortie <b id="rail-sortie">0</b></button>
+      <button data-panel="Artefacts" aria-controls="drawer" aria-expanded="false">Artefacts <b id="rail-artefacts">0</b></button>
+      <button data-panel="Workbenches" aria-controls="drawer" aria-expanded="false">Workbenches <b id="rail-workbenches">0</b></button>
+      <button data-panel="Explorer" aria-controls="drawer" aria-expanded="false">Explorer <svg><use href="#folder"/></svg></button>
     </nav>
   </main>
-  <div id="session" popover>
-    <h2 class="caps">Node</h2>
-    <p id="location">No session</p>
-    <p id="status" role="status"></p>
-    <section id="connectors" hidden>
-      <h2 class="caps">Connectors</h2>
-      <dl><dt>Telegram</dt><dd id="telegram"></dd></dl>
+
+  <div popover id="tuning">
+    <header>
+      <button type="button" aria-controls="display-options" aria-pressed="true">Display</button>
+      <button type="button" aria-controls="appearance-options" aria-pressed="false">Appearance</button>
+      <button type="button" aria-controls="monitor-options" aria-pressed="false">Monitor</button>
+      <button type="button" class="icon" popovertarget="tuning" popovertargetaction="hide" aria-label="Close settings"><svg><use href="#cross"/></svg></button>
+    </header>
+
+    <section id="display-options" aria-label="Display">
+      <div id="window-size" title="Browser window in CSS pixels">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/></svg>
+        Window <output id="viewport-size"></output>
+      </div>
+      <label>Resolution
+        <select id="resolution" aria-describedby="display-hint">
+          <option value="auto">Auto · fit window</option>
+          <option value="1280x720">1280 × 720 · HD</option>
+          <option value="1366x768">1366 × 768</option>
+          <option value="1920x1080">1920 × 1080 · FHD</option>
+          <option value="1920x1200">1920 × 1200</option>
+          <option value="2560x1440">2560 × 1440 · QHD</option>
+          <option value="2560x1600">2560 × 1600</option>
+          <option value="3440x1440">3440 × 1440 · UW</option>
+          <option value="3840x2160">3840 × 2160 · 4K</option>
+          <option value="5120x2160">5120 × 2160 · UW</option>
+          <option value="5120x2880">5120 × 2880 · 5K</option>
+        </select>
+      </label>
+      <label id="diagonal-row" hidden>Diagonal <select id="diagonal"></select></label>
+      <label>UI scale <select id="scale"></select></label>
+      <small id="display-hint"></small>
+      <footer>
+        <button class="action" id="reset-display" type="button">Reset</button>
+        <button class="action" id="done-display" type="button" popovertarget="tuning" popovertargetaction="hide">Done</button>
+      </footer>
     </section>
-    <button class="action" id="leave">Link node</button>
+
+    <section id="appearance-options" aria-label="Appearance" hidden>
+      <label>Panels <select id="panels"><option value="glass">Optical glass</option><option value="matte">Matte</option></select></label>
+      <label>Cursor <select id="cursor"><option value="prism">Frosted prism</option><option value="system">System</option></select></label>
+      <label>Terrain pattern
+        <select id="pattern">
+          <option value="field">Living field</option>
+          <option value="ridge">Original ridge</option>
+        </select>
+      </label>
+      <label for="density">Dot density <output id="density-out"></output></label>
+      <input id="density" type="range" min="50" max="180" step="5" value="125">
+      <label for="dot-size">Dot size <output id="dot-size-out"></output></label>
+      <input id="dot-size" type="range" min="50" max="150" step="5" value="100">
+      <label for="still">Resting visibility <output id="still-out"></output></label>
+      <input id="still" type="range" min="5" max="90" value="32">
+      <div id="wind-row">
+        <label for="wind">Wind strength <output id="wind-out"></output></label>
+        <input id="wind" type="range" min="0" max="100" step="5" value="65">
+      </div>
+      <label id="evolution-row">Shape change
+        <select id="evolution">
+          <option value="0">Off</option>
+          <option value="1" selected>Slow · 24 s</option>
+          <option value="2">Medium · 12 s</option>
+          <option value="4">Fast · 6 s</option>
+        </select>
+      </label>
+      <label for="tempo">Wave cycle <output id="tempo-out"></output></label>
+      <input id="tempo" type="range" min="4" max="16" value="9">
+      <label for="reveal">Pointer response <output id="reveal-out"></output></label>
+      <input id="reveal" type="range" min="0" max="100" value="72">
+      <label>Animate terrain <input type="checkbox" id="animate" checked></label>
+      <small id="quiet" hidden>Motion reduced by system preference.</small>
+      <footer>
+        <button class="action" id="reset" type="button">Reset</button>
+        <button class="action" id="focus-mode" type="button">Expand terrain <kbd>F</kbd></button>
+      </footer>
+      <a class="hud-link" href="/hud.html" target="_blank" rel="noopener noreferrer">Open classic HUD ↗</a>
+    </section>
+
+    <section id="monitor-options" aria-label="Monitor" hidden>
+      <small>Choose which services appear in the top bar and count toward each group’s status.</small>
+      <div id="monitor-groups"></div>
+      <footer>
+        <button class="action" id="reset-monitor" type="button">Reset</button>
+        <button class="action" type="button" popovertarget="tuning" popovertargetaction="hide">Done</button>
+      </footer>
+    </section>
   </div>
-  <div id="telemetry" popover>
-    <h2 class="caps">Model monitor</h2>
-    <dl id="details"></dl>
-  </div>
-  <div id="options" popover>
-    <h2 class="caps">Appearance</h2>
-    <label>Panels<select id="panels"><option value="glass">Optical glass</option><option value="solid">Matte</option></select></label>
-    <label>Accent<select id="accent"><option value="violet">Violet</option><option value="mint">Mint</option><option value="gold">Gold</option></select></label>
-    <label>UI scale<select id="scale"><option value="auto">Auto</option><option value="small">90%</option><option value="normal">100%</option><option value="large">115%</option></select></label>
-    <label>Animate terrain<input id="motion" type="checkbox" checked></label>
-    <label>Dot density<input id="density" type="range" min="60" max="150" step="5" value="100"></label>
-    <button id="expand-field" class="action">Expand terrain <kbd>F</kbd></button>
-    <a href="/hud.html" target="_blank" rel="noopener">Open classic HUD ↗</a>
-  </div>
-  <input id="files" type="file" multiple hidden>
-  <button id="restore" hidden>Return to workspace · Esc</button>
+
   <div id="notice" role="status" hidden></div>
 </body>
 </html>

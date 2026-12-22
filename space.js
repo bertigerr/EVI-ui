@@ -1,13 +1,131 @@
+// Active Space session orchestrator: live HTTP+SSE link to EVI-core UI API v1,
+// streaming chat with tool timeline & signal ribbon, Home Stage live overview,
+// inline security confirmations (no native confirm/alert), and clean session teardown.
+import { $, caption, el, fileRowButton, formatPct, formatTime, icon, notice, setLamp } from "./dom.js";
+import { parseWorkstationEnvelope, renderWorkstationEnvelope } from "./cards.js";
+import { createField } from "./field.js";
+import { renderMarkdown } from "./markdown.js";
 import { link, nodeOrigin } from "./node.js";
-import {
-  byId as $, make, row, badge, working, notice, openDocument, refreshPanel, setLinked, focusChat
-} from "./workspace.js";
+import { createPanels } from "./panels.js";
+import { createPrefs } from "./prefs.js";
+import { createWorkspace } from "./workspace.js";
 
 let session = null;
+let pendingRemoteConnect = null;
+let pendingDisconnectAction = null;
+
 const thread = $("thread");
 const draft = $("draft");
-const percent = n => Number.isFinite(n) ? String(Math.round(n * 10) / 10) : "—";
-const caption = text => make("p", text, "caption");
+
+const field = createField();
+
+const prefs = createPrefs({
+  onVisualChange(visual) {
+    field.update(visual);
+  },
+  onProfileSelect(profile) {
+    if (!session) {
+      if (profile.url) $("address").value = profile.url;
+      updateDomainLabels();
+      return;
+    }
+    // Switching node profile while connected offers a clean disconnect to switch nodes.
+    if (profile.url && profile.url !== session.origin) {
+      showSessionConfirm(
+        `Switch to "${profile.label}" (${profile.url})? Current session and unsent draft will be cleared.`,
+        () => {
+          reset("");
+          $("address").value = profile.url;
+          $("scope-panel").hidePopover();
+          $("token").focus();
+        }
+      );
+    }
+    updateDomainLabels();
+  },
+});
+
+const workspace = createWorkspace({
+  field,
+  onDrawerOpen(name) {
+    if (name === "Sortie") panels.renderSortieDrawer();
+    else if (name === "Artefacts") panels.renderArtefactsDrawer();
+    else if (name === "Workbenches") panels.renderWorkbenchesDrawer();
+  },
+  onDomainRequest(now) {
+    updateDomainLabels(now);
+  },
+});
+
+const panels = createPanels({
+  prefs,
+  workspace,
+  getSession: () => session,
+  onRefreshAll: () => {
+    if (session?.online) {
+      refreshLive(session);
+      updateRead(session, "memory", renderMemory);
+      updateRead(session, "skills", data => {
+        session.skills = data;
+        panels.renderArtefactsDrawer();
+        panels.renderWorkbenchesDrawer();
+        panels.renderMonitor();
+      });
+    }
+  },
+  onError: (s, err) => handleError(s, err),
+});
+
+function updateDomainLabels(now = new Date()) {
+  const weekday = now.toLocaleDateString("en-GB", { weekday: "long" });
+  const label = session?.state
+    ? `${prefs.activeProfile().label} / Epoch ${session.state.epoch_id} / ${weekday}`
+    : `${prefs.activeProfile().label} / ${weekday}`;
+  for (const node of document.querySelectorAll("[data-domain]")) {
+    node.textContent = label;
+  }
+}
+
+function showSessionConfirm(text, onConfirm) {
+  pendingDisconnectAction = onConfirm;
+  $("session-confirm-text").textContent = text;
+  $("session-confirm").hidden = false;
+}
+
+function hideSessionConfirm() {
+  pendingDisconnectAction = null;
+  $("session-confirm").hidden = true;
+}
+
+$("session-confirm-cancel").onclick = hideSessionConfirm;
+$("session-confirm-ok").onclick = () => {
+  const fn = pendingDisconnectAction;
+  hideSessionConfirm();
+  fn?.();
+};
+
+function hideRemoteTrust() {
+  pendingRemoteConnect = null;
+  $("remote-trust").hidden = true;
+}
+
+$("remote-trust-cancel").onclick = () => {
+  hideRemoteTrust();
+  $("token").value = "";
+};
+$("remote-trust-ok").onclick = () => {
+  const pending = pendingRemoteConnect;
+  hideRemoteTrust();
+  if (pending) startSession(pending.origin, pending.token, pending.label);
+};
+
+function atEnd() {
+  return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 14;
+}
+
+function follow() {
+  thread.scrollTop = thread.scrollHeight;
+}
 
 function controls() {
   const s = session;
@@ -15,241 +133,331 @@ function controls() {
   const busy = Boolean(s?.turn);
   const state = s?.state;
   const phase = online ? "Live" : state ? "Reconnecting" : s ? "Connecting" : "Offline";
-  $("node").textContent = online ? s.label : phase;
-  $("node").title = s?.origin || "Node settings";
-  $("location").textContent = s?.origin || "No session";
-  $("stream").textContent = phase;
-  $("status").textContent = state ? phase + " · EVI " + state.version : phase;
-  $("connectors").hidden = !state;
-  $("telegram").textContent = !state ? "" : state.telegram_enabled ? "Enabled" : "Disabled";
+
+  const profileLabel = prefs.activeProfile().label;
+  $("scope-name").textContent = online ? profileLabel : s ? phase : profileLabel;
+  $("scope").title = online ? `${profileLabel} · ${s.origin}` : "Node settings and visual profiles";
+
+  $("session-status").textContent = state ? `${phase} · EVI ${state.version}` : phase;
+  $("session-origin").textContent = s?.origin || "No session";
+  $("session-telegram").textContent = !state ? "—" : state.telegram_enabled ? "Enabled" : "Disabled";
   $("leave").textContent = s ? "Disconnect" : "Link node";
-  $("stream-lamp").className = online ? "ok" : s ? "wait" : "";
-  $("model-lamp").className = online ? (state.hard_oom_active || state.soft_rotate_due ? "wait" : "ok") : "";
-  $("mount-lamp").className = online && state.mounts.length ? "ok" : "";
+  $("rotate-token").hidden = !online;
+
+  // Model readout in 2-level header
+  $("model-label").textContent = state?.model || "Not linked";
+  const modelState = !online ? 2 : state.hard_oom_active ? 3 : state.soft_rotate_due ? 1 : 0;
+  setLamp($("root-led"), modelState, !online ? "Offline" : state.hard_oom_active ? "Hard OOM" : state.soft_rotate_due ? "Rotation due" : "Online");
+  $("epoch-text").textContent = state ? "EP " + state.epoch_id : phase;
+  const hasKv = Number.isFinite(state?.kv_hit_pct);
+  const kv = hasKv ? formatPct(state.kv_hit_pct) + "%" : "—";
+  $("kv").textContent = "KV " + kv;
+  $("kv").classList.toggle("kv-hit", Boolean(hasKv && state.kv_hit_pct > 0));
+  $("kv").title = hasKv
+    ? `KV cache hit: ${kv}` + (Number.isFinite(state.cached_tokens) ? ` (${state.cached_tokens.toLocaleString("en-US")} cached tokens)` : "")
+    : "KV cache not reported by provider on latest turn";
+  $("ctx").textContent = "CTX " + (state ? formatPct(state.ctx_pct) + "%" : "—");
+  $("ctx").hidden = !prefs.prefs.showContext;
+
+  // Connect form
   $("link").disabled = Boolean(s);
-  $("link").firstChild.textContent = s ? "Connecting… " : "Link node ";
+  $("link").firstChild.textContent = s ? "Connecting…" : "Link node";
   $("address").disabled = $("token").disabled = Boolean(s);
+
+  // Composer & spaces
+  document.body.classList.toggle("thinking", busy);
+  draft.disabled = !state;
+  draft.placeholder = state ? "Ask EVI…" : "Link a node to chat…";
   $("send").disabled = !online || Boolean(s.sending || s.stopping || (!busy && s.pending));
-  $("send").querySelector("use").setAttribute("href", busy ? "#stop" : "#arrow");
+  $("send").querySelector("use").setAttribute("href", busy ? "#stop" : "#send-arrow");
   $("send").title = busy ? "Stop active turn on this node" : "Send";
   $("send").setAttribute("aria-label", $("send").title);
-  draft.disabled = !state;
-  draft.placeholder = state ? "Ask EVI…" : "Link a node to chat";
-  badge("Chat", busy ? "Working" : "");
-  working(online && Boolean(busy || s.running));
-  $("chat-status").textContent = !online && state ? "Connection lost. Reconnecting…" :
-    s?.stopping ? "Stopping…" : s?.sending ? "Sending…" : !busy && s?.pending ? "Queued" : s?.error || "";
+  $("scope-foot").textContent = state
+    ? `${profileLabel.toUpperCase()} / ${state.provider.toUpperCase()} · ${state.model} · EP ${state.epoch_id}`
+    : "OFFLINE";
 
-  $("model-name").textContent = state?.model || "Not linked";
-  $("model").title = state?.model || "Model monitor";
-  const kv = Number.isFinite(state?.kv_hit_pct) ? percent(state.kv_hit_pct) + "%" : "—";
-  $("usage").textContent = state ? "KV " + kv + "  ·  CTX " + percent(state.ctx_pct) + "%" : "KV —  ·  CTX —";
-  $("details").replaceChildren();
-  if (!state) return;
-  $("epoch").textContent = "Epoch " + state.epoch_id + " / " + state.provider;
-  $("percent").textContent = percent(state.ctx_pct);
-  for (const [label, value] of [
-    ["Model", state.model], ["Provider", state.provider], ["Epoch", state.epoch_id],
-    ["Context", percent(state.ctx_pct) + "%"], ["Cache hits", kv],
-    ["Memory", state.hard_oom_active ? "Limit reached" : state.soft_rotate_due ? "Rotation due" : "Normal"]
-  ]) $("details").append(make("dt", label), make("dd", value));
+  $("discuss-mission").disabled = !online;
+  $("memory-query").disabled = $("memory-search-btn").disabled = !online;
+
+  const chatBadge = busy ? "Thinking" : "";
+  workspace.setSlotBadge("Chat", chatBadge);
+
+  $("chat-status").textContent = !online && state
+    ? "Connection lost. Reconnecting…"
+    : s?.stopping
+      ? "Stopping active turn…"
+      : s?.sending
+        ? "Sending…"
+        : !busy && s?.pending
+          ? "Queued…"
+          : s?.error || "";
+
+  // Home Stage overview
+  if (state) {
+    $("number").replaceChildren(formatPct(state.ctx_pct), el("span", "%"));
+    const deltaParts = ["KV " + kv, "Epoch " + state.epoch_id, state.provider];
+    if (state.hard_oom_active) deltaParts.push("HARD OOM");
+    else if (state.soft_rotate_due) deltaParts.push("ROTATE DUE");
+    $("delta").textContent = deltaParts.join(" · ");
+    $("quick-rotate").hidden = !(state.soft_rotate_due || state.hard_oom_active);
+  }
+  updateDomainLabels();
+  panels.renderMonitor();
+  panels.renderModels();
 }
 
-function reset(reason = "") {
-  if (session) {
-    clearTimeout(session.retry);
-    clearInterval(session.poll);
-    session.close();
+function renderActivity(s) {
+  const host = $("activity-list");
+  host.replaceChildren();
+  if (!s?.state) return;
+
+  const diffs = s.diffs || [];
+  const workers = s.tasks?.workers || [];
+  const cards = s.tasks?.cards || [];
+  const running = workers.filter(w => ["RUNNING", "VERIFYING", "QUEUED"].includes(w.state));
+  const blocked = workers.filter(w => String(w.state).startsWith("BLOCKED"));
+
+  if (s.state.hard_oom_active || s.state.soft_rotate_due) {
+    const btn = el("button", null, "event");
+    btn.type = "button";
+    btn.append(
+      el("i", null, "diamond warn"),
+      el("span", "Memory gate"),
+      el("small", s.state.hard_oom_active ? "Context limit reached · rotate epoch" : "Soft rotation threshold reached"),
+      el("time", "EP " + s.state.epoch_id),
+      icon("out")
+    );
+    btn.onclick = () => $("root-panel").showPopover();
+    host.append(btn);
   }
-  session = null;
-  setLinked(false);
-  for (const id of ["history", "pending", "reply", "memory", "missions", "items", "epoch", "percent",
-                     "task-summary", "worker-summary", "active-count", "diff-count"]) $(id).replaceChildren();
-  $("pending").hidden = $("reply").hidden = true;
-  $("worker-lamp").className = "";
-  $("token").value = draft.value = "";
-  draft.readOnly = false;
-  $("files").value = "";
-  $("problem").textContent = reason;
-  $("history").append(caption("Conversation history will appear here."));
-  $("memory").append(caption("No memory loaded."));
-  $("missions").append(caption("No node linked."));
-  badge("Missions", "");
-  badge("Memory", "");
-  controls();
-  $("details").append(make("dt", "No node linked"));
+
+  if (diffs.length) {
+    const btn = el("button", null, "event");
+    btn.type = "button";
+    btn.append(
+      el("i", null, "diamond warn"),
+      el("span", "Artefacts"),
+      el("small", `${diffs.length} pending reflection ${diffs.length === 1 ? "proposal" : "proposals"}`),
+      el("time", diffs[0].target || ""),
+      icon("out")
+    );
+    btn.onclick = () => workspace.openDrawer("Artefacts");
+    host.append(btn);
+  }
+
+  if (running.length || blocked.length) {
+    const btn = el("button", null, "event");
+    btn.type = "button";
+    const dots = el("span", null, running.length ? "running" : "running paused");
+    dots.append(el("i"), el("i"));
+    btn.append(
+      dots,
+      el("span", "Sortie"),
+      el("small", `${running.length} running · ${blocked.length} waiting`),
+      el("time", (blocked[0] || running[0]).pid),
+      icon("out")
+    );
+    btn.onclick = () => workspace.openDrawer("Sortie");
+    host.append(btn);
+  }
+
+  const missionBtn = el("button", null, "event");
+  missionBtn.type = "button";
+  missionBtn.append(
+    el("i", null, "diamond"),
+    el("span", "Missions"),
+    el("small", cards.length ? `${cards.length} open · ${cards[0].goal}` : "No open missions"),
+    el("time", String(cards.length)),
+    icon("out")
+  );
+  missionBtn.onclick = () => workspace.showStage("Missions");
+  host.append(missionBtn);
+
+  const wbBtn = el("button", null, "event");
+  wbBtn.type = "button";
+  const mounts = s.state.mounts || [];
+  wbBtn.append(
+    el("i", null, "diamond"),
+    el("span", "Workbenches"),
+    el("small", mounts.length ? mounts.join(", ") : "No workbenches mounted"),
+    el("time", String(mounts.length)),
+    icon("out")
+  );
+  wbBtn.onclick = () => workspace.openDrawer("Workbenches");
+  host.append(wbBtn);
 }
 
 function renderTasks(s) {
-  const {cards, workers} = s.tasks;
+  const { cards = [], workers = [] } = s.tasks || {};
   const running = workers.filter(w => ["RUNNING", "VERIFYING", "QUEUED"].includes(w.state));
-  const blocked = workers.filter(w => w.state.startsWith("BLOCKED"));
-  s.running = running.length;
-  working(s.online && Boolean(s.turn || s.running));
-  $("worker-lamp").className = !s.online ? "" : blocked.length ? "wait" : running.length ? "ok" : "";
-  $("active-count").textContent = running.length + blocked.length;
-  $("worker-summary").textContent = running.length + " running · " + blocked.length + " waiting";
-  $("task-summary").textContent = cards.length ? cards.length + " open · " + cards[0].goal : "No open missions";
-  badge("Missions", cards.length);
+  const blocked = workers.filter(w => String(w.state).startsWith("BLOCKED"));
+
+  $("rail-sortie").textContent = String(running.length + blocked.length);
+  field.setSortieRunning(s.online && running.length > 0);
+  workspace.setSlotBadge("Missions", cards.length || "");
+
   const list = $("missions");
   list.replaceChildren();
-  if (!cards.length) list.append(caption("No open missions."));
-  for (const card of cards) {
-    const button = row(card.goal, [card.status, card.scope, card.due].filter(Boolean).join(" · "), () => {
-      const fields = [card.status, card.criterion, card.question, card.blocker, card.next_step, card.resume_when];
-      openDocument("task:" + card.task, card.goal, ...fields.filter(Boolean).map(text => make("p", text)));
-    });
-    if (card.status !== "open") button.classList.add("attention");
-    list.append(button);
+  if (!cards.length) {
+    list.append(caption("No open missions."));
+  } else {
+    for (const card of cards) {
+      const btn = el("button", null, card.status !== "open" ? "mission attention" : "mission");
+      btn.type = "button";
+      const copy = el("span", null, "mission-copy");
+      copy.append(el("span", card.goal));
+      const sub = [card.status, card.scope, card.due].filter(Boolean).join(" · ");
+      if (sub) copy.append(el("small", sub));
+      btn.append(copy, icon("ring"));
+      btn.onclick = () => {
+        workspace.openDocument("task:" + card.task, card.goal, host => {
+          host.append(el("h3", card.goal));
+          const meta = el("div", null, "reader-meta");
+          if (card.status) meta.append(el("span", card.status, card.status === "blocked" ? "pill warn" : "pill accent"));
+          if (card.scope) meta.append(el("span", card.scope, "pill"));
+          if (card.due) meta.append(el("span", "Due " + card.due, "pill"));
+          host.append(meta);
+          for (const [label, value] of [
+            ["Success criterion", card.criterion],
+            ["Open question", card.question],
+            ["Blocker", card.blocker],
+            ["Next step", card.next_step],
+            ["Resume when", card.resume_when],
+          ]) {
+            if (value) {
+              host.append(el("div", label, "section-subhead"), el("p", value));
+            }
+          }
+          const discuss = el("button", "Discuss in Chat", "action accent");
+          discuss.type = "button";
+          discuss.onclick = () => workspace.focusChat(`Regarding mission "${card.goal}": `);
+          host.append(discuss);
+        });
+      };
+      list.append(btn);
+    }
   }
-  refreshPanel();
+
+  renderActivity(s);
+  panels.renderSortieDrawer();
+  panels.renderMonitor();
 }
 
 function renderMemory(data) {
-  const list = $("memory");
+  const list = $("memory-items");
   list.replaceChildren();
-  const documents = [
-    ["Global state", data.global_state], ["User profile", data.user_profile], ["Identity", data.soul]
-  ].filter(([, text]) => text?.trim());
-  badge("Memory", documents.length);
-  if (!documents.length) list.append(caption("No memory available."));
-  for (const [name, text] of documents) {
-    const excerpt = text.trim().split("\n").find(line => line && !line.startsWith("#"));
-    list.append(row(name, excerpt, () => openDocument("memory:" + name, name, make("p", text)), true));
+  const docs = [
+    ["Global state", data.global_state],
+    ["User profile", data.user_profile],
+    ["Identity (SOUL)", data.soul],
+  ].filter(([, text]) => text && text.trim());
+
+  for (const [name, text] of docs) {
+    const excerpt = text.trim().split("\n").find(line => line && !line.startsWith("#")) || "";
+    list.append(
+      fileRowButton(name, excerpt, () => {
+        workspace.openDocument("memory:" + name, name, [el("pre", text)]);
+      })
+    );
   }
+  list.append(
+    fileRowButton("Pilot Log", "Search & append personal journal entries", () => panels.openPilotLogTab(), "page")
+  );
+  workspace.setSlotBadge("Memory", docs.length + 1);
 }
 
-function handleError(s, error) {
-  if (s !== session) return;
-  if (error.status === 401 || error.status === 403) reset(error.message);
-  else notice(error.message);
-}
+// ---- Chat Chain of Thought, tool timeline & Markdown helpers ----
+function buildWorkDetails(
+  { thinking = "", tools = [], reasoningTokens = null } = {},
+  { pending = false, stopped = false, errored = false, elapsedSec = 0 } = {}
+) {
+  const details = el(
+    "details",
+    null,
+    "work" + (pending ? " pending" : "") + (stopped ? " stopped" : "") + (errored ? " errored" : "")
+  );
+  const summary = el("summary");
+  const doneIcon = icon(stopped ? "ring" : errored ? "cross" : "tick");
+  doneIcon.classList.add("done-icon");
 
-async function inspectDiff(s, id) {
-  try {
-    const diff = await s.api("diffs/" + encodeURIComponent(id));
-    if (s !== session) return;
-    const state = diff.stale ? "Outdated proposal" : "Pending review";
-    openDocument("diff:" + id, diff.target, caption(state + " · " + diff.category),
-      make("p", diff.rationale), make("pre", diff.unified_diff || diff.new_content, "diff"));
-  } catch (error) { handleError(s, error); }
-}
+  let labelText;
+  if (pending) {
+    labelText = thinking ? "THINKING…" : tools.length ? "WORKING…" : "THINKING…";
+  } else if (stopped) {
+    labelText = "Stopped";
+  } else if (errored) {
+    labelText = "Error";
+  } else {
+    const parts = [];
+    if (thinking || (Number.isFinite(reasoningTokens) && reasoningTokens > 0)) parts.push("Thought");
+    if (tools.length) parts.push(tools.length === 1 ? "1 tool" : tools.length + " tools");
+    labelText = parts.length ? parts.join(" · ") : "Activity";
+  }
 
-document.addEventListener("panel", event => {
-  const {panel, items} = event.detail;
-  const s = session;
-  if (!s?.state) return items.append(caption("Link a node to view this panel."));
-  if (panel === "mounts") {
-    for (const name of s.state.mounts) {
-      items.append(row(name, "Mounted workbench", () => {
-        const skills = s.skills?.installed.filter(skill => skill.workbench === name) || [];
-        openDocument("mount:" + name, name, caption("Installed skills"),
-          make("pre", skills.map(skill => skill.name + (skill.broker ? " · broker" : "")).join("\n") || "No skills listed."));
-      }));
-    }
-    if (!items.childElementCount) items.append(caption("No mounted workbenches."));
-  } else if (panel === "workers") {
-    if (!s.tasks) return items.append(caption("Worker list unavailable."));
-    for (const w of s.tasks.workers) {
-      items.append(row(w.pid, w.state + " · " + w.workbench, () => {
-        openDocument("worker:" + w.pid, w.pid, caption([w.workbench, w.harness, w.state].join(" · ")),
-          make("p", w.blocked_reason), caption("Latest result · preview"),
-          make("pre", w.result_preview || "No output yet."));
-      }));
-    }
-    if (!items.childElementCount) items.append(caption("No recent agents."));
-  } else if (panel === "diffs") {
-    if (!s.diffs) return items.append(caption("Proposals unavailable."));
-    for (const diff of s.diffs) {
-      items.append(row(diff.target, diff.stale ? "Outdated" : diff.rationale, () => inspectDiff(s, diff.id), true));
-    }
-    if (!items.childElementCount) items.append(caption("No pending proposals."));
-  }
-});
+  const stateSpan = el("span", labelText);
+  const elapsedSpan = el("span", elapsedSec + " s", "elapsed");
+  const chev = icon("down");
+  chev.classList.add("chev");
+  summary.append(doneIcon, stateSpan, elapsedSpan, chev);
 
-function toolRow(tool) {
-  const details = make("details");
-  const status = tool.is_error ? "Error" : tool.finished ? "Done" : "Running";
-  details.append(make("summary", tool.name + " · " + status));
-  let envelope;
-  if (tool.output_preview?.startsWith("{")) {
-    try { envelope = JSON.parse(tool.output_preview); } catch { /* A preview can be truncated. */ }
-  }
-  if (envelope?.schema === "evi.workstation.v1" && Array.isArray(envelope.items)) {
-    for (const item of envelope.items) {
-      if (!item || typeof item !== "object") continue;
-      const title = String(item.title || item.id || "Result");
-      details.append(row(title, item.subtitle, () => {
-        openDocument(item, title, caption([envelope.domain, envelope.account].join(" · ")),
-          make("p", item.subtitle), make("p", item.snippet));
-      }, true));
+  const cotBody = el("div", thinking || "", "cot-body");
+  cotBody.hidden = !thinking;
+
+  const ol = el("ol");
+  if (tools.length) {
+    for (const tool of tools) {
+      const li = el(
+        "li",
+        null,
+        !tool.finished ? "current-step" : tool.is_error ? "error-step" : ""
+      );
+      const status = tool.is_error ? "error" : tool.finished ? "done" : "running";
+      const env = parseWorkstationEnvelope(tool.output_preview);
+      if (env) {
+        const btn = el("button", `${tool.name} · ${env.items.length} items (${env.domain})`, "step-link");
+        btn.type = "button";
+        btn.onclick = () => {
+          workspace.openDocument("tool:" + (tool.call_id || tool.name), `${tool.name} · ${env.domain}`, host => {
+            host.append(el("h3", `${tool.name} · ${env.domain}`), renderWorkstationEnvelope(env));
+          });
+        };
+        li.append(btn);
+      } else if (tool.output_preview) {
+        const btn = el("button", `${tool.name} · ${status}`, "step-link");
+        btn.type = "button";
+        btn.onclick = () => {
+          workspace.openDocument("tool:" + (tool.call_id || tool.name), "Tool · " + tool.name, [
+            el("p", `Status: ${status}`, "caption"),
+            el("pre", tool.output_preview),
+          ]);
+        };
+        li.append(btn);
+      } else {
+        li.textContent = `${tool.name || "tool"} · ${status}`;
+      }
+      ol.append(li);
     }
+  } else if (pending && !thinking) {
+    ol.append(el("li", "Waiting for model response…", "current-step"));
   }
-  if (details.childElementCount === 1) details.append(make("pre", tool.output_preview || "No output preview."));
-  return details;
+  ol.hidden = ol.childElementCount === 0;
+
+  details.append(summary, cotBody, ol);
+  if (!pending && !thinking && Number.isFinite(reasoningTokens) && reasoningTokens > 0) {
+    details.append(
+      el("p", `Provider used ${reasoningTokens.toLocaleString("en-US")} reasoning tokens (chain-of-thought text not exposed by model).`, "cot-note")
+    );
+  }
+  return { details, stateSpan, elapsedSpan, cotBody, ol };
 }
 
 function heading(role, channel, ts) {
   const name = role === "user" ? "You" : role === "assistant" ? "EVI //" : "System";
-  const label = make("div", name + (channel === "telegram" ? " · Telegram" : ""), "who");
-  if (ts) label.append(make("time", new Date(ts).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"})));
-  return label;
-}
-function pinned() { return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 12; }
-function follow() { thread.scrollTop = thread.scrollHeight; }
-
-async function history(s) {
-  const generation = ++s.historyVersion;
-  try {
-    const {messages} = await s.api("messages?limit=80");
-    if (session !== s || generation !== s.historyVersion) return;
-    const bottom = pinned();
-    const nodes = [];
-    for (const message of messages) {
-      const article = make("article", null, message.role === "user" ? "user" : "assistant");
-      article.append(heading(message.role, message.channel, message.ts));
-      if (message.role === "assistant") {
-        for (const tool of s.tools.get(message.event_id) || []) article.append(toolRow(tool));
-      }
-      article.append(make("p", message.text));
-      nodes.push(article);
-      if (s.pending && message.event_id === s.pending) clearPending(s);
-      if (message.role === "assistant" && message.event_id === s.completed && !s.turn) {
-        $("reply").hidden = true;
-      }
-    }
-    for (const key of s.tools.keys()) {
-      if (!messages.some(message => message.event_id === key) && key !== s.turn?.id) s.tools.delete(key);
-    }
-    if (!nodes.length && !s.turn && !s.pending) nodes.push(caption("Start a conversation."));
-    $("history").replaceChildren(...nodes);
-    if (bottom) follow();
-    controls();
-  } catch (error) { handleError(s, error); }
-}
-
-// Refresh only read endpoints. A drop in the event stream must never replay a POST.
-async function update(s, name, apply) {
-  const version = (s.versions[name] || 0) + 1;
-  s.versions[name] = version;
-  try {
-    const value = await s.api(name);
-    if (s === session && s.versions[name] === version) apply(value);
-  } catch (error) { handleError(s, error); }
-}
-
-function refresh(s) {
-  update(s, "tasks", data => {
-    if (JSON.stringify(data) === JSON.stringify(s.tasks)) return;
-    s.tasks = data;
-    renderTasks(s);
-  });
-  update(s, "diffs", data => {
-    if (JSON.stringify(data.diffs) === JSON.stringify(s.diffs)) return;
-    s.diffs = data.diffs;
-    $("diff-count").textContent = data.diffs.length;
-    refreshPanel();
-  });
+  const row = el("div", null, "who");
+  row.append(el("span", name));
+  if (channel === "telegram") row.append(el("span", "Telegram", "channel-tag"));
+  if (ts) row.append(el("time", formatTime(ts)));
+  return row;
 }
 
 function clearPending(s) {
@@ -258,19 +466,162 @@ function clearPending(s) {
   $("pending").replaceChildren();
 }
 
+function stopTurnTimer(s) {
+  if (s?.turn?.timer) {
+    clearInterval(s.turn.timer);
+    s.turn.timer = 0;
+  }
+  if (s?.turn?.renderRaf) {
+    cancelAnimationFrame(s.turn.renderRaf);
+    s.turn.renderRaf = 0;
+  }
+  field.setSignal(null);
+}
+
+function scheduleTurnMarkdown(s) {
+  if (!s?.turn || s.turn.renderRaf) return;
+  s.turn.renderRaf = requestAnimationFrame(() => {
+    if (!s.turn) return;
+    s.turn.renderRaf = 0;
+    const bottom = atEnd();
+    s.turn.textBox.replaceChildren(renderMarkdown(s.turn.text));
+    if (bottom) follow();
+  });
+}
+
 function startReply(s, data) {
-  s.turn = {id: data.event_id, tools: [], text: make("p", "Working…")};
+  stopTurnTimer(s);
+  const startedAt = performance.now();
+  const article = el("article", null, "message assistant");
+  const who = el("div", null, "who transmitting");
+  who.append(el("span", data.channel === "telegram" ? "EVI · Telegram" : "EVI"));
+  const signal = el("canvas");
+  signal.width = 256;
+  signal.height = 128;
+  signal.setAttribute("aria-hidden", "true");
+  who.append(signal);
+
+  const workUI = buildWorkDetails({ thinking: "", tools: [] }, { pending: true, elapsedSec: 0 });
+  const textBox = el("div");
+  textBox.append(el("p", "Thinking…", "caption"));
+
+  const timer = setInterval(() => {
+    if (!s.turn) return;
+    const sec = Math.floor((performance.now() - startedAt) / 1000);
+    s.turn.elapsedSec = sec;
+    workUI.elapsedSpan.textContent = sec + " s";
+  }, 500);
+
+  s.turn = {
+    id: data.event_id,
+    thinking: "",
+    tools: [],
+    text: "",
+    startedAt,
+    elapsedSec: 0,
+    timer,
+    renderRaf: 0,
+    signal,
+    workUI,
+    textBox,
+    hasText: false,
+  };
   s.error = "";
-  const label = heading("assistant", data.channel);
-  label.classList.add("transmitting");
-  $("reply").replaceChildren(label, s.turn.text);
+
+  article.append(who, workUI.details, textBox);
+  $("reply").replaceChildren(article);
   $("reply").hidden = false;
+  field.setSignal(signal);
   controls();
+}
+
+function renderTurnWork(s) {
+  if (!s.turn) return;
+  const open = s.turn.workUI.details.open;
+  const next = buildWorkDetails(
+    { thinking: s.turn.thinking, tools: s.turn.tools },
+    { pending: true, elapsedSec: s.turn.elapsedSec }
+  );
+  next.details.open = open;
+  s.turn.workUI.details.replaceWith(next.details);
+  s.turn.workUI = next;
+  if (open && next.cotBody && !next.cotBody.hidden) {
+    next.cotBody.scrollTop = next.cotBody.scrollHeight;
+  }
+}
+
+async function fetchHistory(s) {
+  const gen = ++s.historyVersion;
+  try {
+    const { messages } = await s.api("messages?limit=80");
+    if (session !== s || gen !== s.historyVersion) return;
+    const bottom = atEnd();
+    const nodes = [];
+    for (const msg of messages) {
+      const isUser = msg.role === "user";
+      const art = el("article", null, isUser ? "message you" : "message assistant");
+      art.append(heading(msg.role, msg.channel, msg.ts));
+      if (!isUser) {
+        const meta = s.tools.get(msg.event_id);
+        if (meta && (meta.thinking || meta.tools?.length || (Number.isFinite(meta.reasoningTokens) && meta.reasoningTokens > 0))) {
+          art.append(buildWorkDetails(meta, { elapsedSec: meta.elapsedSec || 0 }).details);
+        }
+        art.append(renderMarkdown(msg.text));
+      } else {
+        art.append(el("p", msg.text));
+      }
+      nodes.push(art);
+      if (s.pending && msg.event_id === s.pending) clearPending(s);
+      if (msg.role === "assistant" && msg.event_id === s.completed && !s.turn) {
+        $("reply").hidden = true;
+      }
+    }
+    for (const key of Array.from(s.tools.keys())) {
+      if (!messages.some(m => m.event_id === key) && key !== s.turn?.id) s.tools.delete(key);
+    }
+    if (!nodes.length && !s.turn && !s.pending) nodes.push(caption("Start a conversation."));
+    $("history").replaceChildren(...nodes);
+    if (bottom) follow();
+    controls();
+  } catch (err) {
+    handleError(s, err);
+  }
+}
+
+async function updateRead(s, path, apply) {
+  const v = (s.versions[path] || 0) + 1;
+  s.versions[path] = v;
+  try {
+    const value = await s.api(path);
+    if (s === session && s.versions[path] === v) apply(value);
+  } catch (err) {
+    handleError(s, err);
+  }
+}
+
+function refreshLive(s) {
+  updateRead(s, "tasks", data => {
+    if (JSON.stringify(data) === JSON.stringify(s.tasks)) return;
+    s.tasks = data;
+    renderTasks(s);
+  });
+  updateRead(s, "diffs", data => {
+    if (JSON.stringify(data.diffs) === JSON.stringify(s.diffs)) return;
+    s.diffs = data.diffs;
+    panels.renderArtefactsDrawer();
+    renderActivity(s);
+  });
+}
+
+function handleError(s, err) {
+  if (s !== session) return;
+  if (err.status === 401 || err.status === 403) reset(err.message);
+  else notice(err.message);
 }
 
 function onEvent(s, name, data) {
   if (s !== session) return;
-  const bottom = pinned();
+  const bottom = atEnd();
   switch (name) {
     case "snapshot": {
       if (!data || !Array.isArray(data.mounts) || typeof data.model !== "string") {
@@ -283,73 +634,147 @@ function onEvent(s, name, data) {
       s.online = true;
       s.delay = 1000;
       if (resumed) {
-        if (first) setLinked(true);
-        for (const id of ["history", "missions", "memory"]) $(id).replaceChildren(caption("Loading…"));
-        $("task-summary").textContent = $("worker-summary").textContent = "Loading…";
+        if (first) workspace.setLinked(true);
+        $("history").replaceChildren(caption("Loading…"));
+        $("missions").replaceChildren(caption("Loading…"));
+        $("memory-items").replaceChildren(caption("Loading…"));
         s.tasks = null;
         s.diffs = null;
+        stopTurnTimer(s);
         $("reply").hidden = true;
         s.turn = null;
         clearPending(s);
         if (data.busy) startReply(s, {});
-        history(s);
-        refresh(s);
-        update(s, "memory", renderMemory);
-        update(s, "skills", value => { s.skills = value; });
+        fetchHistory(s);
+        refreshLive(s);
+        updateRead(s, "memory", renderMemory);
+        updateRead(s, "models", value => {
+          s.models = value;
+          panels.renderModels();
+          panels.renderMonitor();
+        });
+        updateRead(s, "skills", value => {
+          s.skills = value;
+          panels.renderArtefactsDrawer();
+          panels.renderWorkbenchesDrawer();
+          panels.renderMonitor();
+        });
         if (first) {
           controls();
-          s.poll = setInterval(() => { if (s.online && !document.hidden) refresh(s); }, 15000);
-          if ($("draft").getClientRects().length) draft.focus();
+          s.poll = setInterval(() => {
+            if (s.online && !document.hidden) refreshLive(s);
+          }, 15000);
+          if (draft.getClientRects().length) draft.focus();
         }
       }
+      renderActivity(s);
       controls();
       break;
     }
     case "turn_start":
       startReply(s, data);
-      if (!s.pending && !s.sending) history(s);
+      if (!s.pending && !s.sending) fetchHistory(s);
+      break;
+    case "thinking_delta":
+      if (!s.turn) startReply(s, {});
+      if (typeof data.text === "string" && data.text) {
+        const hadThought = Boolean(s.turn.thinking);
+        s.turn.thinking += data.text;
+        if (!hadThought) {
+          renderTurnWork(s);
+        } else {
+          s.turn.workUI.cotBody.textContent = s.turn.thinking;
+          s.turn.workUI.cotBody.hidden = false;
+          if (s.turn.workUI.details.open) {
+            s.turn.workUI.cotBody.scrollTop = s.turn.workUI.cotBody.scrollHeight;
+          }
+        }
+      }
       break;
     case "text_delta":
       if (!s.turn) startReply(s, {});
-      if (!s.turn.started) s.turn.text.replaceChildren();
-      s.turn.started = true;
-      s.turn.text.append(data.text);
+      if (typeof data.text === "string" && data.text) {
+        s.turn.hasText = true;
+        s.turn.text += data.text;
+        scheduleTurnMarkdown(s);
+      }
       break;
     case "tool_start":
     case "tool_end": {
       if (!s.turn) startReply(s, data);
-      let tool = s.turn.tools.find(entry => entry.call_id === data.call_id);
+      let tool = s.turn.tools.find(t => t.call_id === data.call_id);
       if (!tool) {
         tool = {};
         s.turn.tools.push(tool);
       }
       Object.assign(tool, data, { finished: name === "tool_end" });
-      $("reply").replaceChildren($("reply").firstChild, ...s.turn.tools.map(toolRow), s.turn.text);
-      if (tool.finished) {
-        s.turn.started = false;
-        s.turn.text.textContent = "Working…";
+      renderTurnWork(s);
+      if (tool.finished && s.turn.text && !s.turn.text.endsWith("\n\n")) {
+        s.turn.text += "\n\n";
       }
       break;
     }
+    case "epoch_rotated":
+      notice(`Epoch rotated: #${data.closed_epoch_id} → #${data.new_epoch_id}`);
+      updateRead(s, "memory", renderMemory);
+      fetchHistory(s);
+      break;
+    case "model_switched":
+      notice(`Switched model to ${data.provider} / ${data.model}`);
+      updateRead(s, "models", value => {
+        s.models = value;
+        panels.renderModels();
+        panels.renderMonitor();
+      });
+      break;
     case "turn_error":
     case "turn_done": {
       const failed = name === "turn_error";
+      const stopped = failed && data.error === "cancelled";
       if (s.turn) {
-        $("reply").firstChild.classList.remove("transmitting");
-        s.tools.set(data.event_id, s.turn.tools);
-        s.turn.text.textContent = failed ? "" : data.reply_text;
+        stopTurnTimer(s);
+        const meta = {
+          thinking: s.turn.thinking,
+          tools: s.turn.tools,
+          elapsedSec: s.turn.elapsedSec,
+          reasoningTokens: data.reasoning_tokens ?? null,
+        };
+        if (
+          data.event_id != null &&
+          (meta.thinking || meta.tools.length || (Number.isFinite(meta.reasoningTokens) && meta.reasoningTokens > 0))
+        ) {
+          s.tools.set(data.event_id, meta);
+        }
+        if (failed) {
+          $("reply").hidden = true;
+        } else {
+          const finalText = data.reply_text || s.turn.text || "";
+          const art = el("article", null, "message assistant");
+          art.append(heading("assistant", "cli", new Date().toISOString()));
+          if (meta.thinking || meta.tools.length || (Number.isFinite(meta.reasoningTokens) && meta.reasoningTokens > 0)) {
+            art.append(buildWorkDetails(meta, { elapsedSec: meta.elapsedSec }).details);
+          }
+          art.append(renderMarkdown(finalText));
+          $("reply").replaceChildren(art);
+        }
       }
-      if (failed) $("reply").hidden = true;
-      s.error = !failed ? "" : data.error === "cancelled" ? "Stopped." : "Turn failed: " + data.error;
+      s.error = !failed ? "" : stopped ? "Stopped." : "Turn failed: " + data.error;
       s.completed = data.event_id;
       if (s.pending === data.event_id) clearPending(s);
       s.turn = null;
       s.stopping = false;
-      if (!failed) Object.assign(s.state, {ctx_pct:data.ctx_pct, kv_hit_pct:data.kv_hit_pct});
+      if (!failed && s.state) {
+        Object.assign(s.state, {
+          ctx_pct: data.ctx_pct,
+          kv_hit_pct: data.kv_hit_pct,
+          cached_tokens: data.cached_tokens ?? s.state.cached_tokens,
+          reasoning_tokens: data.reasoning_tokens ?? s.state.reasoning_tokens,
+        });
+      }
       controls();
-      history(s);
-      refresh(s);
-      update(s, "memory", renderMemory);
+      fetchHistory(s);
+      refreshLive(s);
+      updateRead(s, "memory", renderMemory);
       break;
     }
   }
@@ -361,19 +786,71 @@ async function subscribe(s) {
     await s.events((name, data) => onEvent(s, name, data));
     if (session !== s) return;
     throw new Error("Event stream closed.");
-  } catch (error) {
+  } catch (err) {
     if (s !== session) return;
-    if (!s.state || [401, 403].includes(error.status)) {
-      reset(error instanceof TypeError ? "Cannot reach the node. Check the URL and start EVI with --ui." : error.message);
+    if (!s.state || [401, 403].includes(err.status)) {
+      reset(
+        err instanceof TypeError
+          ? "Cannot reach the node. Check the URL and start EVI with `evi up --ui`."
+          : err.message
+      );
       return;
     }
     s.online = false;
     s.stopping = false;
-    $("worker-lamp").className = "";
+    field.setSortieRunning(false);
     controls();
     s.retry = setTimeout(() => subscribe(s), s.delay);
     s.delay = Math.min(s.delay * 2, 15000);
   }
+}
+
+function reset(reason = "") {
+  if (session) {
+    clearTimeout(session.retry);
+    clearInterval(session.poll);
+    stopTurnTimer(session);
+    session.close();
+  }
+  session = null;
+  hideRemoteTrust();
+  hideSessionConfirm();
+  field.setSortieRunning(false);
+  panels.resetSessionCache();
+  workspace.setLinked(false);
+
+  for (const id of ["history", "pending", "reply", "missions", "memory-items", "activity-list"]) {
+    $(id).replaceChildren();
+  }
+  $("pending").hidden = $("reply").hidden = true;
+  $("token").value = draft.value = "";
+  draft.readOnly = false;
+  $("problem").textContent = reason;
+  $("history").append(caption("Conversation history will appear here."));
+  $("missions").append(caption("No node linked."));
+  $("memory-items").append(caption("No memory loaded."));
+  $("rail-sortie").textContent = "0";
+  $("rail-artefacts").textContent = "0";
+  $("rail-workbenches").textContent = "0";
+  workspace.setSlotBadge("Chat", "");
+  workspace.setSlotBadge("Missions", "");
+  workspace.setSlotBadge("Memory", "");
+  controls();
+}
+
+function startSession(origin, token, label) {
+  $("problem").textContent = "";
+  session = {
+    ...link(origin, token),
+    label,
+    historyVersion: 0,
+    versions: {},
+    tools: new Map(),
+    online: false,
+    delay: 1000,
+  };
+  controls();
+  subscribe(session);
 }
 
 $("connect").onsubmit = event => {
@@ -381,28 +858,62 @@ $("connect").onsubmit = event => {
   if (session) return;
   const token = $("token").value.trim();
   $("token").value = "";
+  hideRemoteTrust();
   try {
     const origin = nodeOrigin($("address").value.trim());
     const url = new URL(origin);
     const local = ["localhost", "127.0.0.1"].includes(url.hostname);
-    if (!token || /\s/.test(token)) throw new Error("Paste only the session token.");
-    if (!local &&
-        !confirm("Send the session token to " + origin + "? Only continue if this is your trusted node.")) return;
-    $("problem").textContent = "";
-    session = {
-      ...link(origin, token), label: local && url.port ? "Local :" + url.port : url.host,
-      historyVersion: 0, versions: {}, tools: new Map(), online: false
-    };
-    controls();
-    subscribe(session);
-  } catch (error) { $("problem").textContent = error.message; }
+    if (!token || /\s/.test(token)) throw new Error("Paste only the session token (no spaces).");
+    const label = local && url.port ? "Local :" + url.port : url.host;
+    if (!local) {
+      pendingRemoteConnect = { origin, token, label };
+      $("remote-trust-text").textContent = `Send the session token to ${origin}? Continue only if this is your trusted EVI node.`;
+      $("remote-trust").hidden = false;
+      return;
+    }
+    startSession(origin, token, label);
+  } catch (err) {
+    $("problem").textContent = err.message;
+  }
 };
+
 $("leave").onclick = () => {
-  $("session").hidePopover();
-  if (session && draft.value && !confirm("Disconnect and discard the current draft?")) return;
-  if (session) reset();
-  else $("home-tab").click();
+  if (!session) {
+    $("scope-panel").hidePopover();
+    workspace.select(null);
+    $("token").focus();
+    return;
+  }
+  if (draft.value.trim()) {
+    showSessionConfirm("Disconnect and discard your unsent chat draft?", () => {
+      $("scope-panel").hidePopover();
+      reset("");
+      $("token").focus();
+    });
+    return;
+  }
+  $("scope-panel").hidePopover();
+  reset("");
   $("token").focus();
+};
+
+$("rotate-token").onclick = () => {
+  if (!session?.online) return;
+  showSessionConfirm("Rotate the node UI session token? This revokes all active browser sessions immediately.", async () => {
+    const s = session;
+    if (!s?.online) return;
+    try {
+      const res = await s.api("session/rotate", {});
+      $("scope-panel").hidePopover();
+      reset("Session token rotated. Read the new token from: " + (res.token_path || "runtime/ui.token"));
+    } catch (err) {
+      handleError(s, err);
+    }
+  });
+};
+
+$("discuss-mission").onclick = () => {
+  workspace.focusChat("Let's plan a new mission: ");
 };
 
 $("composer").onsubmit = async event => {
@@ -428,21 +939,23 @@ $("composer").onsubmit = async event => {
         notice("No active turn to stop.");
       }
     } else {
-      const result = await s.api("chat", {text});
+      const result = await s.api("chat", { text });
       if (s !== session) return;
       draft.value = "";
       if (s.completed !== result.event_id && s.online) {
         s.pending = result.event_id;
-        $("pending").replaceChildren(heading("user"), make("p", text));
+        const art = el("article", null, "message you");
+        art.append(heading("user"), el("p", text));
+        $("pending").replaceChildren(art);
         $("pending").hidden = false;
         follow();
       }
-      focusChat();
+      workspace.focusChat();
     }
-  } catch (error) {
+  } catch (err) {
     if (s !== session) return;
     s.stopping = false;
-    if (error.status) handleError(s, error);
+    if (err.status) handleError(s, err);
     else s.error = "Delivery unknown. Check the conversation before retrying.";
   } finally {
     if (s === session) {
@@ -452,20 +965,30 @@ $("composer").onsubmit = async event => {
     }
   }
 };
+
 draft.onkeydown = event => {
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   if (!session?.turn) $("composer").requestSubmit();
 };
 
+thread.addEventListener("scroll", () => {
+  if (session?.turn) field.syncAnchors();
+}, { passive: true });
+
 addEventListener("pagehide", () => reset());
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && session?.online) refresh(session);
+  if (!document.hidden && session?.online) refreshLive(session);
 });
+
+// Pre-fill node URL from ?node=... or saved visual profile
 const supplied = new URLSearchParams(location.search).get("node");
-if (supplied) $("address").value = supplied;
-else if (!["localhost", "127.0.0.1"].includes(location.hostname)) {
-  // Loopback on a phone points to the phone, not the desktop running EVI.
+if (supplied) {
+  $("address").value = supplied;
+} else if (!["localhost", "127.0.0.1"].includes(location.hostname)) {
   $("address").value = "";
+} else if (prefs.activeProfile().url) {
+  $("address").value = prefs.activeProfile().url;
 }
+
 reset();

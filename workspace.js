@@ -1,295 +1,540 @@
-import { livingField } from "./field.js";
+// Layout controller: 12-column spaces, center tabs, right drawer/rail, popovers,
+// local Explorer directory tree + file/image preview, clock, and keyboard shortcuts.
+import { $, clamp, el, icon, notice } from "./dom.js";
 
-export const byId = id => document.getElementById(id);
-export function make(tag, text, cls) {
-  const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
-  if (cls) node.className = cls;
-  return node;
-}
+const MAX_TEXT_BYTES = 1024 * 1024;
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
-function icon(id) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  const use = document.createElementNS(ns, "use");
-  use.setAttribute("href", "#" + id);
-  svg.append(use);
-  return svg;
-}
+export function createWorkspace({ field, onDrawerOpen, onStageChange, onDomainRequest }) {
+  const slots = new Map();
+  const tabs = new Map();
+  const popovers = [];
+  const reader = $("reader");
+  const tree = $("tree");
+  const fileStatus = $("file-status");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
 
-export function row(title, subtitle, select, file = false) {
-  const button = make("button", null, "row");
-  const label = make("span", title);
-  if (subtitle) label.append(make("small", subtitle));
-  if (file) button.append(icon("document"));
-  button.append(label);
-  button.onclick = select;
-  return button;
-}
+  let linked = false;
+  let current = null;
+  let staged = null;
+  let activeDrawer = "";
+  let rendered = 0;
 
-const field = livingField(byId("field"));
-const root = document.documentElement;
-const thread = byId("thread");
-const reader = byId("reader");
-const center = byId("center");
-const compact = matchMedia("(max-width: 770px)");
-const narrow = matchMedia("(max-width: 1160px)");
-const spaces = new Map(), tabs = new Map();
-let linked = false, current = null, staged = null, panel = null;
-let noticeTimer;
-
-export function notice(text) {
-  const box = byId("notice");
-  clearTimeout(noticeTimer);
-  box.hidden = !text;
-  box.textContent = text;
-  if (text) noticeTimer = setTimeout(() => notice(""), 6000);
-}
-
-function showDock(open) {
-  byId("dock").classList.toggle("open", open);
-  byId("show-dock").setAttribute("aria-expanded", String(open));
-  if (open) openPanel(null);
-}
-byId("show-dock").onclick = () => showDock(!byId("dock").classList.contains("open"));
-compact.onchange = () => showDock(false);
-
-export function openPanel(id) {
-  panel = id;
-  byId("drawer").hidden = !id;
-  for (const button of document.querySelectorAll("[data-panel]")) {
-    button.setAttribute("aria-expanded", String(id === button.dataset.panel));
+  function atThreadEnd() {
+    const t = $("thread");
+    return t.scrollHeight - t.scrollTop - t.clientHeight < 12;
   }
-  if (id) {
-    showDock(false);
-    refreshPanel();
-  }
-}
 
-export function refreshPanel() {
-  if (!panel) return;
-  const items = byId("items");
-  const names = {files: "Explorer", diffs: "Artefacts", workers: "Sortie", mounts: "Workbenches"};
-  byId("drawer-title").textContent = names[panel];
-  items.replaceChildren();
-  if (panel === "files") {
-    const pick = make("button", "Open local files", "action");
-    pick.append(icon("folder"));
-    pick.onclick = () => byId("files").click();
-    items.append(pick, make("p", "Read-only text preview. Files stay on this device. Limit: 1 MiB per file.", "hint"));
-    for (const [key, tab] of tabs) {
-      if (key instanceof File) items.append(row(tab.title, "On this device", () => select(key), true));
+  function sideOpen(open) {
+    const show = Boolean(open) && getComputedStyle($("side-open")).display !== "none";
+    $("side").classList.toggle("visible", show);
+    $("side-open").setAttribute("aria-expanded", String(show));
+    if (show) {
+      const t = $("thread");
+      if (t.querySelector(".work")) t.scrollTop = t.scrollHeight;
     }
-  } else {
-    document.dispatchEvent(new CustomEvent("panel", { detail: { panel, items } }));
+    requestAnimationFrame(() => field.syncAnchors());
   }
-}
-byId("close").onclick = () => openPanel(null);
-for (const button of document.querySelectorAll("[data-panel]")) {
-  button.onclick = () => openPanel(button.dataset.panel === panel ? null : button.dataset.panel);
-}
 
-function layout(name) {
-  const offset = thread.scrollTop;
-  const atBottom = thread.scrollHeight - thread.clientHeight - offset < 8;
-  staged = name;
-  showDock(false);
-  if (narrow.matches) openPanel(null);
-  byId("welcome").hidden = Boolean(linked || current || name);
-  byId("overview").hidden = Boolean(!linked || current || name);
-  reader.hidden = !current || Boolean(name);
-  center.hidden = !name;
-  for (const [title, space] of spaces) {
-    const onStage = name === title;
-    const dest = onStage ? center : space.slot;
-    if (space.body.parentNode !== dest) {
-      const scroll = space.body.scrollTop;
-      dest.append(space.body);
-      space.body.scrollTop = scroll;
-      if (onStage && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        space.body.animate([{opacity: .45, transform: "translateX(-1rem)"}, {opacity: 1, transform: "none"}],
-          {duration: 220, easing: "ease-out"});
+  function openDrawer(name) {
+    const next = activeDrawer === name ? "" : name || "";
+    activeDrawer = next;
+    $("drawer").hidden = !next;
+    $("drawer-title").textContent = next;
+    for (const area of $("drawer").querySelectorAll("section")) {
+      area.hidden = area.id !== next;
+    }
+    for (const btn of document.querySelectorAll(".rail button")) {
+      btn.setAttribute("aria-expanded", String(btn.dataset.panel === next));
+    }
+    if (next) {
+      sideOpen(false);
+      onDrawerOpen?.(next);
+    }
+    requestAnimationFrame(() => field.syncAnchors());
+  }
+
+  function moveSpaces() {
+    const thread = $("thread");
+    const offset = thread.scrollTop;
+    const pinned = atThreadEnd();
+    for (const [name, s] of slots) {
+      const active = name === staged;
+      const compact = active || s.folded;
+      const dest = active ? $("mount") : s.slot;
+      if (s.body.parentNode !== dest) {
+        const top = s.body.scrollTop;
+        dest.append(s.body);
+        s.body.scrollTop = top;
+        if (active && !reduce.matches) {
+          s.body.animate(
+            [
+              { opacity: 0.48, transform: "translateX(-1.3rem)" },
+              { opacity: 1, transform: "translateX(0)" },
+            ],
+            { duration: 245, easing: "cubic-bezier(.18,.75,.22,1)" }
+          );
+        }
+      }
+      s.slot.classList.toggle("compact", compact);
+      s.slot.classList.toggle("live-slot", active);
+      s.fold.setAttribute("aria-expanded", String(!compact));
+      s.fold.title = (compact ? "Expand " : "Collapse ") + name;
+      s.promote.replaceChildren(icon(active ? "in" : "out"));
+      s.promote.title = active ? "Return " + name + " to the dock" : "Open " + name + " in Active Space";
+      s.promote.setAttribute("aria-label", s.promote.title);
+      if (active) s.badge.textContent = "In stage";
+      else s.badge.textContent = s.rawBadge || "";
+    }
+    thread.scrollTop = pinned ? thread.scrollHeight : offset;
+    requestAnimationFrame(() => field.syncAnchors());
+  }
+
+  function showStage(name = null) {
+    if (current === null && staged !== name) rendered++;
+    staged = name || null;
+    sideOpen(false);
+    if (getComputedStyle($("drawer")).position === "fixed") openDrawer("");
+    const atHome = current === null;
+    $("welcome").hidden = Boolean(linked || staged || !atHome);
+    $("home").hidden = Boolean(!linked || staged || !atHome);
+    reader.hidden = Boolean(staged || atHome);
+    $("active").dataset.mode = staged ? "space" : atHome ? "home" : "reading";
+    if (staged) $("mount").hidden = false;
+    moveSpaces();
+    $("mount").hidden = !staged;
+    const homeActive = atHome && !staged;
+    $("home-btn").classList.toggle("current", homeActive);
+    $("home-btn").setAttribute("aria-current", homeActive ? "page" : "false");
+    onStageChange?.({ current, staged });
+  }
+
+  // Initialize left dock slots
+  for (const slot of document.querySelectorAll(".slot")) {
+    const name = slot.dataset.space;
+    const body = slot.firstElementChild;
+    const header = el("div", null, "slot-head");
+    const fold = el("button", null, "fold");
+    fold.type = "button";
+    const badge = el("small");
+    const promote = el("button", null, "promote icon");
+    promote.type = "button";
+    const s = { slot, body, fold, badge, promote, folded: false, rawBadge: "" };
+    slots.set(name, s);
+    fold.append(icon("down"), el("span", name, "caps"), badge);
+    fold.setAttribute("aria-controls", body.id);
+
+    const returnToDock = () => {
+      s.folded = false;
+      const tabId = "space:" + name;
+      if (tabs.has(tabId)) closeTab(tabId);
+      else select(null);
+      sideOpen(true);
+    };
+    fold.onclick = () => {
+      if (staged === name) returnToDock();
+      else {
+        s.folded = !s.folded;
+        moveSpaces();
+      }
+    };
+    promote.onclick = () => (staged === name ? returnToDock() : openSpace(name));
+    header.append(fold, promote);
+    slot.prepend(header);
+  }
+
+  // Tabs (Home is the top '+' button; #tabs only holds open document/tool tabs)
+  function addTab(id, title = id, meta = {}) {
+    const tab = el("div", null, "tab");
+    const label = el("button", title, "tablabel");
+    label.type = "button";
+    label.onclick = () => select(id);
+    label.title = meta.tooltip || title;
+    const close = el("button", null, "close");
+    close.type = "button";
+    close.append(icon("cross"));
+    close.setAttribute("aria-label", "Close " + title);
+    close.onclick = () => closeTab(id);
+    tab.append(label, close);
+    tabs.set(id, { tab, title, ...meta });
+    $("tabs").append(tab);
+  }
+
+  function openSpace(name) {
+    if (!name || !slots.has(name)) {
+      select(null);
+      return;
+    }
+    const id = "space:" + name;
+    if (!tabs.has(id)) {
+      addTab(id, name, { space: name, tooltip: name + " (Active Space)", sessionOwned: true });
+    }
+    select(id);
+  }
+
+  function closeTab(id) {
+    const item = tabs.get(id);
+    if (!item) return;
+    if (item.space) {
+      const slot = slots.get(item.space);
+      if (slot) slot.folded = false;
+    }
+    item.tab.remove();
+    tabs.delete(id);
+    if (current === id) {
+      select(null);
+      $("home-btn").focus();
+    }
+  }
+
+  function select(id, stage = null) {
+    const next = id && tabs.has(id) ? id : null;
+    const item = next ? tabs.get(next) : null;
+    const targetStage = item?.space || stage || null;
+    current = next;
+    rendered++;
+    for (const [key, entry] of tabs) {
+      entry.tab.classList.toggle("current", key === next);
+      entry.tab.firstChild.setAttribute("aria-current", key === next ? "page" : "false");
+    }
+    for (const b of tree.querySelectorAll("button")) {
+      if (b.dataset.file === next) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
+    }
+    showStage(targetStage);
+    reader.replaceChildren();
+    reader.scrollTop = 0;
+    if (!next || !item) return;
+    item.tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (item.space) return;
+    if (item.source) {
+      previewLocal(item.source, item.title, rendered);
+      return;
+    }
+    if (typeof item.render === "function") {
+      item.render(reader);
+    } else if (Array.isArray(item.nodes)) {
+      reader.append(el("h3", item.title), ...item.nodes);
+    }
+  }
+
+  $("home-btn").onclick = () => select(null);
+
+  function openDocument(id, title, renderOrNodes, opts = {}) {
+    const isFn = typeof renderOrNodes === "function";
+    if (!tabs.has(id)) {
+      addTab(id, title, {
+        tooltip: opts.tooltip || title,
+        sessionOwned: opts.sessionOwned !== false,
+        render: isFn ? renderOrNodes : null,
+        nodes: isFn ? null : renderOrNodes,
+      });
+    } else {
+      const entry = tabs.get(id);
+      entry.title = title;
+      entry.tab.firstChild.textContent = title;
+      entry.render = isFn ? renderOrNodes : null;
+      entry.nodes = isFn ? null : renderOrNodes;
+    }
+    select(id);
+  }
+
+  // Local Explorer (read-only on device; supports folder picker + webkitdirectory + individual files)
+  async function previewLocal(source, title, token) {
+    reader.append(el("h3", title));
+    try {
+      const file = source instanceof File ? source : await source.getFile();
+      if (token !== rendered) return;
+      if (/^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) && file.size <= MAX_IMAGE_BYTES) {
+        const img = el("img", null, "preview-img");
+        img.alt = title;
+        const url = URL.createObjectURL(file);
+        img.onload = img.onerror = () => URL.revokeObjectURL(url);
+        img.src = url;
+        reader.append(img);
+        return;
+      }
+      const bytes = await file.slice(0, MAX_TEXT_BYTES).arrayBuffer();
+      if (token !== rendered) return;
+      const data = new TextDecoder().decode(bytes);
+      if (data.includes("\0") || /^(audio|video|image)\//.test(file.type) || file.type === "application/pdf") {
+        reader.append(el("p", "No preview for this file. Select a text file (up to 1 MiB) or an image (up to 12 MiB)."));
+        return;
+      }
+      if (!file.size) reader.append(el("p", "Empty file."));
+      if (file.size > MAX_TEXT_BYTES) reader.append(el("p", "Preview truncated to first 1 MiB."));
+      reader.append(el("pre", data));
+    } catch {
+      if (token === rendered) {
+        reader.append(el("p", "Cannot read this file. Reopen the folder or file to refresh access."));
       }
     }
-    const closed = onStage || space.folded;
-    space.slot.classList.toggle("folded", closed);
-    space.slot.classList.toggle("in-center", onStage);
-    space.fold.setAttribute("aria-expanded", String(!closed));
-    space.promote.title = onStage ? "Return " + title + " to dock" : "Open " + title + " in Active Space";
-    space.promote.setAttribute("aria-label", space.promote.title);
   }
-  thread.scrollTop = atBottom ? thread.scrollHeight : offset;
-  byId("stage").scrollTop = 0;
-}
 
-for (const slot of document.querySelectorAll("[data-space]")) {
-  const title = slot.dataset.space;
-  const body = slot.firstElementChild;
-  const header = make("header", null, "head");
-  const fold = make("button", null, "caps fold");
-  const count = make("small");
-  const promote = make("button", null, "promote");
-  const space = {slot, body, fold, count, promote, folded: false};
-  spaces.set(title, space);
-  fold.append(icon("down"), title, count);
-  fold.setAttribute("aria-controls", body.id);
-  promote.append(icon("pop"));
-  header.append(fold, promote);
-  slot.prepend(header);
-  promote.onclick = () => {
-    if (staged !== title) return layout(title);
-    space.folded = false;
-    layout(null);
-    showDock(compact.matches);
-  };
-  fold.onclick = () => {
-    if (title === staged) return promote.click();
-    space.folded = !space.folded;
-    const open = byId("dock").classList.contains("open");
-    layout(staged);
-    if (open) showDock(true);
-  };
-}
-for (const button of document.querySelectorAll("[data-space-link]")) {
-  button.onclick = () => layout(button.dataset.spaceLink);
-}
-
-function select(key) {
-  current = key;
-  byId("home-tab").setAttribute("aria-current", key ? "false" : "page");
-  for (const [id, tab] of tabs) tab.node.setAttribute("aria-current", id === key ? "page" : "false");
-  layout(null);
-  const target = tabs.get(key);
-  reader.replaceChildren();
-  reader.scrollTop = 0;
-  if (target) reader.append(make("h1", target.title), ...target.content);
-  (target?.node || byId("home-tab")).scrollIntoView({block: "nearest", inline: "nearest"});
-}
-byId("home-tab").onclick = () => select(null);
-
-export function openDocument(key, title, ...content) {
-  if (!tabs.has(key)) {
-    const node = make("div", null, "tab");
-    const label = make("button", title);
-    label.title = title;
-    label.onclick = () => select(key);
-    const close = make("button");
-    close.setAttribute("aria-label", "Close " + title);
-    close.append(icon("cross"));
-    close.onclick = () => {
-      tabs.delete(key);
-      node.remove();
-      if (current === key) select(null);
-      if (panel === "files") refreshPanel();
+  function fileRow(parent, name, id, source) {
+    const button = el("button", name);
+    button.type = "button";
+    button.prepend(icon("page"));
+    button.dataset.file = id;
+    button.onclick = () => {
+      if (!tabs.has(id)) addTab(id, name, { source, tooltip: id.replace(/^local:/, ""), sessionOwned: false });
+      select(id);
     };
-    node.append(label, close);
-    byId("tabs").append(node);
-    tabs.set(key, {node, title});
+    parent.append(button);
   }
-  tabs.get(key).content = content;
-  select(key);
-}
 
-byId("files").onchange = e => {
-  for (const file of e.target.files) {
-    if (file.size > 1048576) {
-      notice("File over 1 MiB: " + file.name);
-      continue;
+  function directory(parent, name, open = false) {
+    const details = el("details");
+    details.open = open;
+    details.append(el("summary", name));
+    parent.append(details);
+    return details;
+  }
+
+  function resetTree(title = "") {
+    for (const [key, item] of Array.from(tabs.entries())) {
+      if (item.source) closeTab(key);
     }
-    const text = make("pre", "Reading…");
-    openDocument(file, file.name, text);
-    file.text().then(value => {
-      text.textContent = value.includes("\0") ? "Binary files cannot be previewed." : value;
-    }, () => { text.textContent = "File unavailable. Open it again."; });
+    tree.replaceChildren();
+    fileStatus.textContent = "";
+    $("disconnect-folder").hidden = !title;
+    $("folder-name").textContent = title || "No folder open";
   }
-  e.target.value = "";
-  if (panel === "files") refreshPanel();
-};
 
-export function setLinked(value) {
-  linked = value;
-  if (!value) {
-    for (const tab of tabs.values()) tab.node.remove();
-    tabs.clear();
-    notice("");
-    openPanel(null);
+  async function readFolder(parent, entry, path) {
+    const rows = [];
+    try {
+      for await (const child of entry.values()) rows.push(child);
+    } catch {
+      parent.append(el("p", "Folder unavailable. Check read permission.", "caption"));
+      return;
+    }
+    rows.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (!rows.length) {
+      parent.append(el("p", "Empty folder.", "caption"));
+      return;
+    }
+    for (const child of rows) {
+      const id = path + "/" + child.name;
+      if (child.kind === "directory") {
+        const nested = directory(parent, child.name);
+        nested.addEventListener("toggle", () => readFolder(nested, child, id), { once: true });
+      } else {
+        fileRow(parent, child.name, "local:" + id, child);
+      }
+    }
   }
+
+  $("choose").onclick = async () => {
+    if (!window.showDirectoryPicker) {
+      $("picker").click();
+      return;
+    }
+    try {
+      const root = await window.showDirectoryPicker({ mode: "read" });
+      resetTree(root.name);
+      await readFolder(directory(tree, root.name, true), root, root.name);
+    } catch (error) {
+      if (error?.name !== "AbortError") {
+        fileStatus.textContent = "Folder picker unavailable. Choose a folder via browser fallback.";
+        $("picker").click();
+      }
+    }
+  };
+
+  $("picker").onchange = e => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+    const root = (files[0].webkitRelativePath || "").split("/")[0] || "Local folder";
+    resetTree(root);
+    const folders = new Map([["", directory(tree, root, true)]]);
+    for (const file of files) {
+      const path = file.webkitRelativePath || file.name;
+      const parts = path.split("/").slice(1, -1);
+      let at = "";
+      for (const part of parts) {
+        const next = at + "/" + part;
+        if (!folders.has(next)) folders.set(next, directory(folders.get(at), part));
+        at = next;
+      }
+      fileRow(folders.get(at), file.name, "local:" + path, file);
+    }
+  };
+
+  $("choose-files").onclick = () => $("file-picker").click();
+  $("file-picker").onchange = e => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+    $("disconnect-folder").hidden = false;
+    if ($("folder-name").textContent === "No folder open") $("folder-name").textContent = "Selected files";
+    let firstId = null;
+    for (const file of files) {
+      if (file.size > MAX_IMAGE_BYTES) {
+        notice("File exceeds preview limit: " + file.name);
+        continue;
+      }
+      const id = "local:file:" + file.name + ":" + file.lastModified;
+      if (!tree.querySelector(`[data-file="${CSS.escape(id)}"]`)) {
+        fileRow(tree, file.name, id, file);
+      }
+      if (!tabs.has(id)) addTab(id, file.name, { source: file, tooltip: file.name, sessionOwned: false });
+      if (!firstId) firstId = id;
+    }
+    if (firstId) select(firstId);
+  };
+
+  $("disconnect-folder").onclick = () => resetTree("");
+
+  // Popover auto-positioning for top bar controls
+  const tuning = $("tuning");
+  for (const button of document.querySelectorAll(".top [popovertarget]")) {
+    const popup = $(button.getAttribute("popovertarget"));
+    if (!popup) continue;
+    const position = () => {
+      if (popup === tuning || !popup.matches(":popover-open")) return;
+      const rect = button.getBoundingClientRect();
+      const x = button.id === "model" ? rect.right - popup.offsetWidth : rect.left;
+      popup.style.left = clamp(x, 6, innerWidth - popup.offsetWidth - 6) + "px";
+      const header = button.closest(".top").getBoundingClientRect();
+      const telemetry = button.querySelector(".telemetry");
+      const bottom =
+        button.id === "model" && telemetry
+          ? Math.max(header.bottom, telemetry.getBoundingClientRect().bottom)
+          : header.bottom;
+      popup.style.top = bottom + 5 + "px";
+    };
+    popup.addEventListener("toggle", () => {
+      const open = popup.matches(":popover-open");
+      button.classList.toggle("open", open);
+      button.setAttribute("aria-expanded", String(open));
+      if (open) position();
+    });
+    button.addEventListener("click", () => requestAnimationFrame(position));
+    window.addEventListener("resize", position);
+    popovers.push(popup);
+  }
+
+  // Terrain focus mode (F)
+  function toggleFocus() {
+    if (tuning.matches(":popover-open")) tuning.hidePopover();
+    const focused = document.body.classList.toggle("focus");
+    const label = focused ? "Return to desk" : "Expand terrain";
+    $("enlarge").setAttribute("aria-pressed", String(focused));
+    $("enlarge").setAttribute("aria-label", label);
+    $("enlarge").title = label + " (F)";
+    $("enlarge").querySelector("use").setAttribute("href", focused ? "#shrink" : "#expand");
+    $("focus-mode").firstChild.nodeValue = label + " ";
+    if (focused) sideOpen(false);
+    field.rebuild();
+  }
+  $("enlarge").onclick = $("focus-mode").onclick = toggleFocus;
+
+  $("side-open").onclick = () => {
+    const open = !$("side").classList.contains("visible");
+    openDrawer("");
+    sideOpen(open);
+  };
+  $("close-drawer").onclick = () => openDrawer("");
+
+  document.addEventListener("click", e => {
+    const btn = e.target.closest("button");
+    if (btn?.dataset.panel) openDrawer(btn.dataset.panel);
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.isComposing || e.defaultPrevented) return;
+    if (e.ctrlKey || e.metaKey) {
+      if (e.code === "KeyK") {
+        e.preventDefault();
+        tuning.togglePopover();
+      }
+      return;
+    }
+    if (e.key === "Escape" && !popovers.some(p => p.matches(":popover-open"))) {
+      if (document.body.classList.contains("focus")) toggleFocus();
+      else if (!$("drawer").hidden) openDrawer("");
+      else if ($("side").classList.contains("visible")) sideOpen(false);
+      else if (staged) closeTab("space:" + staged);
+      else select(null);
+    }
+    if (!e.altKey && e.code === "KeyF" && !e.repeat && !e.target.matches("input,textarea,select")) {
+      toggleFocus();
+    }
+  });
+
+  // Device clock (local date & time only — no network calls)
+  function updateClock() {
+    const now = new Date();
+    $("local-time").dateTime = now.toISOString();
+    $("local-date").textContent = now.toLocaleDateString("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    });
+    $("local-clock").textContent = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    onDomainRequest?.(now);
+  }
+  function tickClock() {
+    updateClock();
+    setTimeout(tickClock, 60000 - (Date.now() % 60000));
+  }
+  tickClock();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) updateClock();
+  });
+
+  // Initial state
+  resetTree("");
   select(null);
-}
-export function badge(title, value) { spaces.get(title).count.textContent = value || ""; }
-export function working(value) { field.setWorking(value); }
-export function focusChat() {
-  if (staged !== "Chat") {
-    spaces.get("Chat").folded = false;
-    layout(staged);
-    if (compact.matches) showDock(true);
-  }
-  byId("draft").focus();
-}
 
-// No node addresses, tokens, drafts or document contents in persisted settings.
-const choices = ["panels", "accent", "motion", "scale", "density"];
-let theme = "dark";
-try {
-  const saved = JSON.parse(localStorage.getItem("evi.appearance") || "{}");
-  if (saved.theme === "light") theme = "light";
-  for (const id of choices) {
-    const input = byId(id);
-    if (id === "motion") input.checked = saved.motion !== false;
-    else if (input.type === "range" && Number.isFinite(+saved[id])) input.value = saved[id];
-    else if (input.options && Array.from(input.options).some(opt => opt.value === saved[id])) input.value = saved[id];
-  }
-} catch { /* Preferences can be unavailable in private browsing. */ }
-function applyStyle() {
-  root.dataset.theme = theme;
-  document.body.classList.toggle("moving", byId("motion").checked);
-  byId("theme").firstElementChild.querySelector("use").setAttribute("href", theme === "dark" ? "#sun" : "#moon");
-  byId("theme").setAttribute("aria-label", "Switch to " + (theme === "dark" ? "light" : "dark") + " theme");
-  for (const id of ["panels", "accent", "scale"]) root.dataset[id] = byId(id).value;
-  field.update();
+  return {
+    openDocument,
+    closeTab,
+    select,
+    showStage: name => (name ? openSpace(name) : select(null)),
+    openDrawer,
+    sideOpen,
+    updateClock,
+    setLinked(value) {
+      linked = Boolean(value);
+      if (!linked) {
+        for (const [id, entry] of Array.from(tabs.entries())) {
+          if (entry.sessionOwned) closeTab(id);
+        }
+        openDrawer("");
+        notice("");
+      }
+      select(null);
+    },
+    setSlotBadge(name, value) {
+      const s = slots.get(name);
+      if (!s) return;
+      s.rawBadge = value ? String(value) : "";
+      s.badge.textContent = staged === name ? "In stage" : s.rawBadge;
+    },
+    isSlotFolded(name) {
+      return Boolean(slots.get(name)?.folded);
+    },
+    getStaged() {
+      return staged;
+    },
+    getOpenDrawer() {
+      return activeDrawer;
+    },
+    focusChat(prefill) {
+      const chatSlot = slots.get("Chat");
+      if (staged !== "Chat" && chatSlot) {
+        chatSlot.folded = false;
+        moveSpaces();
+        sideOpen(true);
+      }
+      const draft = $("draft");
+      if (typeof prefill === "string" && prefill) {
+        draft.value = draft.value ? draft.value + "\n" + prefill : prefill;
+      }
+      if (!draft.disabled) draft.focus();
+    },
+  };
 }
-function save() {
-  applyStyle();
-  const values = {theme};
-  for (const id of choices) values[id] = id === "motion" ? byId(id).checked : byId(id).value;
-  try { localStorage.setItem("evi.appearance", JSON.stringify(values)); }
-  catch { notice("Appearance applies to this page only."); }
-}
-byId("theme").onclick = () => { theme = theme === "dark" ? "light" : "dark"; save(); };
-for (const id of choices) byId(id).onchange = save;
-byId("density").oninput = field.update;
-applyStyle();
-
-function toggleField() {
-  byId("options").hidePopover();
-  const full = document.body.classList.toggle("full");
-  byId("restore").hidden = !full;
-  (full ? byId("restore") : byId("focus")).focus();
-}
-byId("expand-field").onclick = byId("restore").onclick = byId("focus").onclick = toggleField;
-document.addEventListener("keydown", event => {
-  if (event.isComposing || event.defaultPrevented) return;
-  if ((event.ctrlKey || event.metaKey) && event.code === "KeyK") {
-    event.preventDefault();
-    byId("options").togglePopover();
-    return;
-  }
-  if (document.querySelector(":popover-open")) return;
-  if (event.key === "Escape") {
-    if (document.body.classList.contains("full")) toggleField();
-    else if (panel) openPanel(null);
-    else if (byId("dock").classList.contains("open")) showDock(false);
-    else if (staged) layout(null);
-    else select(null);
-  }
-  if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && event.code === "KeyF" &&
-      !event.target.matches("input,textarea,select")) toggleField();
-});
-
-function clock() {
-  const date = new Date();
-  byId("clock").textContent = date.toLocaleDateString("en-GB", {weekday:"short", day:"numeric", month:"short"}) +
-    "\n" + date.toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"});
-}
-clock();
-setInterval(clock, 10000);
