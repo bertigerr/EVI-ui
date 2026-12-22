@@ -205,6 +205,7 @@ function controls() {
   $("session-origin").textContent = s?.origin || "No session";
   $("session-telegram").textContent = !state ? "—" : state.telegram_enabled ? "Enabled" : "Disabled";
   $("leave").textContent = s ? "Disconnect" : "Link node";
+  $("open-bug-node").hidden = !online;
   $("rotate-token").hidden = !online;
 
   // Model readout in 2-level header
@@ -231,6 +232,7 @@ function controls() {
   document.body.classList.toggle("thinking", busy);
   draft.disabled = !state;
   draft.placeholder = state ? `Ask ${currentEntityName(s)}…` : "Link a node to chat…";
+  $("bug-btn").disabled = !online;
   $("send").disabled = !online || Boolean(s.sending || s.stopping || (!busy && s.pending));
   $("send").querySelector("use").setAttribute("href", busy ? "#stop" : "#send-arrow");
   $("send").title = busy ? "Stop active turn on this node" : "Send";
@@ -1149,6 +1151,127 @@ $("discuss-mission").onclick = () => {
   workspace.focusChat("Let's plan a new mission: ");
 };
 
+let bugBusy = false;
+let bugPreviewSeq = 0;
+let bugInboxConfigured = true;
+
+function bugLogSelection() {
+  const raw = Number($("bug-hours").value);
+  return { include_logs: raw > 0, hours: raw > 0 ? raw : 24 };
+}
+
+async function refreshBugPreview() {
+  const s = session;
+  if (!s?.online) return;
+  const seq = ++bugPreviewSeq;
+  const { include_logs, hours } = bugLogSelection();
+  const description = $("bug-desc").value.trim();
+  $("bug-preview").textContent = "Building scrubbed preview…";
+  try {
+    const res = await s.api("bug", { description, include_logs, hours, dry_run: true });
+    if (seq !== bugPreviewSeq) return;
+    $("bug-preview").textContent = res.preview || "";
+    const meta = include_logs
+      ? `Preview scrubbed report (${hours}h · core ${res.core_log_lines} · ui ${res.ui_log_lines} lines)`
+      : "Preview scrubbed report (no logs)";
+    $("bug-preview-summary").textContent = meta;
+    bugInboxConfigured = Boolean(res.inbox_configured);
+    $("bug-send").disabled = bugBusy || !bugInboxConfigured;
+    $("bug-send").title = bugInboxConfigured ? "Send scrubbed report to support inbox" : "Support inbox URL is disabled (EVI_BUG_URL='')";
+  } catch (err) {
+    if (seq !== bugPreviewSeq) return;
+    $("bug-preview").textContent = err.message || "Preview unavailable.";
+  }
+}
+
+function openBugPanel(initialDescription = "") {
+  if (!session?.online) return;
+  if (initialDescription) $("bug-desc").value = initialDescription;
+  $("bug-status").textContent = "";
+  $("bug-status").className = "status-note";
+  $("bug-preview-details").open = false;
+  $("bug-panel").showPopover();
+  refreshBugPreview();
+  requestAnimationFrame(() => $("bug-desc").focus());
+}
+
+function downloadTextFile(filename, content) {
+  const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function submitBugPanel({ localOnly }) {
+  const s = session;
+  if (!s?.online || bugBusy) return;
+  const description = $("bug-desc").value.trim();
+  if (!localOnly && !description) {
+    $("bug-status").textContent = "Please describe what happened before sending to support.";
+    $("bug-status").className = "status-note warn";
+    $("bug-desc").focus();
+    return;
+  }
+  const { include_logs, hours } = bugLogSelection();
+  bugBusy = true;
+  $("bug-send").disabled = $("bug-download").disabled = true;
+  $("bug-status").textContent = localOnly ? "Saving local log bundle…" : "Sending scrubbed report to support…";
+  $("bug-status").className = "status-note";
+  try {
+    const res = await s.api("bug", {
+      description: description || `Support log export (${hours}h)`,
+      include_logs,
+      hours,
+      local_only: localOnly,
+      dry_run: false,
+    });
+    $("bug-preview").textContent = res.preview || "";
+    if (localOnly) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "").slice(0, 15) + "Z";
+      const fname = `evi-support-${stamp}.md`;
+      downloadTextFile(fname, res.preview || "");
+      $("bug-status").textContent = `Saved locally (${res.draft_name}) and downloaded ${fname}.`;
+      $("bug-status").className = "status-note ok";
+      notice(`Log bundle downloaded (${fname}).`);
+    } else if (res.delivery === "sent") {
+      $("bug-status").textContent = `Sent to support: ${res.receipt} (local copy: ${res.draft_name}).`;
+      $("bug-status").className = "status-note ok";
+      $("bug-desc").value = "";
+      notice(`Bug report sent: ${res.receipt}`);
+    } else if (res.delivery === "unconfirmed") {
+      $("bug-status").textContent = `Delivery unconfirmed. Local draft saved: ${res.draft_name}. Use Save & download to share manually.`;
+      $("bug-status").className = "status-note warn";
+    } else {
+      $("bug-status").textContent = `Saved locally: ${res.draft_name} (support inbox disabled).`;
+      $("bug-status").className = "status-note";
+    }
+  } catch (err) {
+    $("bug-status").textContent = err.message || "Failed to create bug report.";
+    $("bug-status").className = "status-note warn";
+  } finally {
+    bugBusy = false;
+    $("bug-download").disabled = false;
+    $("bug-send").disabled = !bugInboxConfigured;
+  }
+}
+
+$("bug-btn").onclick = () => openBugPanel();
+$("open-bug-node").onclick = () => {
+  $("scope-panel").hidePopover();
+  openBugPanel();
+};
+$("bug-hours").onchange = () => refreshBugPreview();
+$("bug-preview-details").ontoggle = () => {
+  if ($("bug-preview-details").open) refreshBugPreview();
+};
+$("bug-download").onclick = () => submitBugPanel({ localOnly: true });
+$("bug-send").onclick = () => submitBugPanel({ localOnly: false });
+
 $("composer").onsubmit = async event => {
   event.preventDefault();
   const s = session;
@@ -1160,6 +1283,11 @@ $("composer").onsubmit = async event => {
     s.stopping = true;
   } else {
     if (!text) return draft.focus();
+    if (text === "/bug" || text.startsWith("/bug ")) {
+      draft.value = "";
+      openBugPanel(text.slice(4).trim());
+      return;
+    }
     s.sending = true;
     draft.readOnly = true;
   }

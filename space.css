@@ -361,6 +361,9 @@ body.thinking #send svg { fill: currentColor; stroke: none }
   line-height: 1.45; caret-color: var(--accent); font-size: .94rem; max-height: 7.5rem; field-sizing: content;
 }
 #draft::placeholder { color: var(--dim) }
+#bug-btn { color: var(--dim); width: 1.72rem; height: 1.72rem; flex: none }
+#bug-btn:hover:not(:disabled) { color: var(--accent) }
+#bug-btn svg { width: 1.02rem; height: 1.02rem }
 #send { color: var(--accent); width: 1.84rem; height: 1.84rem }
 #send svg { width: 1.34rem; height: 1.34rem }
 
@@ -638,6 +641,30 @@ body.field.glass:not(.focus) #active::before, body.field.glass:not(.focus) #grai
 body.field .left.visible { background: var(--dock) }
 body.field #contours { left: 15%; width: 79%; opacity: .39 }
 body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
+
+/* Bug report & log export popover */
+#bug-panel {
+  width: min(31rem, 94vw); max-height: 88vh; overflow-y: auto;
+  inset: 0; margin: auto; display: flex; flex-direction: column; gap: .68rem;
+}
+#bug-panel:not(:popover-open) { display: none }
+#bug-panel header { display: flex; align-items: center; justify-content: space-between; gap: .6rem }
+#bug-panel textarea {
+  background: var(--dock); border: 1px solid var(--cut); padding: .55rem .7rem;
+  resize: vertical; min-height: 4.5rem; font: .88rem/1.48 var(--ui); color: var(--ink);
+}
+#bug-panel textarea:focus-visible { outline: none; box-shadow: var(--signal-edge) }
+.bug-privacy { font-size: .78rem; line-height: 1.5; color: var(--dim) }
+.bug-privacy code { font-family: var(--mono); color: var(--soft) }
+.bug-preview {
+  margin: .45rem 0 0; padding: .55rem .68rem; max-height: 10.5rem; overflow: auto;
+  border: 1px solid var(--cut); background: var(--trim);
+  font: .75rem/1.48 var(--mono); color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#bug-panel .panel-actions {
+  position: sticky; bottom: 0; padding-top: .35rem;
+  background: var(--paper);
+}
 
 /* Settings tuning popover */
 #appearance-options label { margin-top: .62rem }

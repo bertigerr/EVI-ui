@@ -13,7 +13,7 @@ export const ACTIVE_SPACE_SURFACE_MANIFEST = Object.freeze({
       label: "Chat",
       location: "Left Dock",
       summary: "Streaming chat with tool timeline, workstation cards, and turn stop.",
-      actions: ["Send message (Enter)", "Stop turn", "Allow once on ASK prompt"],
+      actions: ["Send message (Enter)", "Stop turn", "Allow once on ASK prompt", "Report bug & export 24h logs (/bug)"],
     },
     {
       id: "missions",

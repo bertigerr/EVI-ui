@@ -65,7 +65,7 @@ Start both services with `--verbose` using the same `EVI_HOME` (default `~/.evi`
 
 - `EVI_HOME/logs/verbose.jsonl` (written by `EVI-core`): ROOT turn traces, tool calls, replies,
   and `event_id`. Keep private.
-- `EVI_HOME/logs/ui-verbose.jsonl` (written by `EVI-ui/serve.py --verbose`): loopback browser
+- `EVI_HOME/logs/evi-ui-log.txt` (written automatically by `EVI-ui/serve.py` with 7-day rotation; disable with `--no-ui-log`): loopback browser
   timings only (API latency by allowlisted route, SSE transitions including `epoch_rotated` and
   `model_switched`, first-text latency, and 15-second frame/input summaries). Never contains
   conversation content, URLs, or credentials. Correlate turns across both files by `event_id`.

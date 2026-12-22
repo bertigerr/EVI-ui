@@ -8,6 +8,7 @@ Origin (`http://127.0.0.1:<port>`) accepted by `evi up --ui`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import functools
 import http.server
@@ -104,6 +105,7 @@ ROUTES = {
     "capabilities",
     "attachments",
     "artifacts",
+    "bug",
     "client/surface",
     "egress/grant",
 }
@@ -483,6 +485,42 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
         return
 
 
+class _SafeUIDailyRotatingHandler(logging.handlers.TimedRotatingFileHandler):
+    """UTC midnight rotating UI metadata log handler with 7-day retention, 0600 mode, and daily byte cap."""
+
+    def __init__(self, path: Path, *, backup_count: int = 7, max_daily_bytes: int = 8 * 1024 * 1024) -> None:
+        self._log_path = path
+        self._max_daily_bytes = max_daily_bytes
+        if path.is_symlink():
+            raise ValueError(f"Refusing to log to symlink: {path}")
+        super().__init__(
+            str(path),
+            when="midnight",
+            interval=1,
+            backupCount=backup_count,
+            encoding="utf-8",
+            utc=True,
+        )
+        with contextlib.suppress(OSError):
+            path.chmod(0o600)
+
+    def _open(self) -> object:
+        if self._log_path.is_symlink():
+            raise ValueError(f"Refusing to log to symlink: {self._log_path}")
+        stream = super()._open()
+        with contextlib.suppress(OSError):
+            self._log_path.chmod(0o600)
+        return stream
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            if self._log_path.exists() and self._log_path.stat().st_size >= self._max_daily_bytes:
+                return
+        except OSError:
+            return
+        super().emit(record)
+
+
 def create_server(
     port: int,
     *,
@@ -512,7 +550,12 @@ def main(argv: list[str] | None = None) -> int:
         "--verbose",
         "-verbose",
         action="store_true",
-        help="Log local UI timings to EVI_HOME/logs/ui-verbose.jsonl",
+        help="Print UI log location (7-day rotated EVI_HOME/logs/evi-ui-log.txt is enabled by default)",
+    )
+    parser.add_argument(
+        "--no-ui-log",
+        action="store_true",
+        help="Disable automatic local UI metadata logging to EVI_HOME/logs/evi-ui-log.txt",
     )
     parser.add_argument(
         "--evi-home",
@@ -579,16 +622,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     logger: logging.Logger | None = None
-    if args.verbose:
+    if not args.no_ui_log:
         logs = evi_home / "logs"
         if logs.is_relative_to(ROOT):
             parser.error("Choose an EVI_HOME outside the static asset directory")
         if logs.is_symlink():
             parser.error("Refusing to log inside a symlink directory")
         logs.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = logs / "ui-verbose.jsonl"
-        backup_path = logs / "ui-verbose.jsonl.1"
-        if path.is_symlink() or backup_path.is_symlink():
+        path = logs / "evi-ui-log.txt"
+        if path.is_symlink():
             parser.error("Refusing to log to a symlink")
         logger = logging.getLogger("evi.ui")
         logger.setLevel(logging.INFO)
@@ -596,14 +638,13 @@ def main(argv: list[str] | None = None) -> int:
         for old_handler in list(logger.handlers):
             logger.removeHandler(old_handler)
             old_handler.close()
-        logger.addHandler(
-            logging.handlers.RotatingFileHandler(
-                path, maxBytes=4 * 1024 * 1024, backupCount=1, encoding="utf-8"
-            )
-        )
-        path.chmod(0o600)
+        handler = _SafeUIDailyRotatingHandler(path, backup_count=7, max_daily_bytes=8 * 1024 * 1024)
+        logger.addHandler(handler)
         _HUDHandler.trace = logger
-        print(f"UI timings: {path}", flush=True)
+        if args.verbose:
+            print(f"UI log: {path}", flush=True)
+    else:
+        _HUDHandler.trace = None
 
     server = create_server(
         args.port,
