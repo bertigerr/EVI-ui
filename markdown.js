@@ -71,9 +71,42 @@ function isTableSeparator(line) {
   return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
 }
 
-export function renderMarkdown(source) {
+function slugifyHeading(text, counts) {
+  const base = String(text || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .trim()
+    .replace(/\s+/g, "-") || "section";
+  const n = (counts.get(base) || 0) + 1;
+  counts.set(base, n);
+  return n === 1 ? base : `${base}-${n}`;
+}
+
+export function extractHeadings(source) {
+  const lines = String(source || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  const counts = new Map();
+  let inFence = false;
+  for (const line of lines) {
+    if (/^\s*(`{3,}|~{3,})/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const m = line.match(/^\s*(#{1,4})\s+(.+?)\s*#*$/);
+    if (m) {
+      const level = Math.min(4, m[1].length);
+      const text = m[2].trim();
+      out.push({ level, text, id: slugifyHeading(text, counts) });
+    }
+  }
+  return out;
+}
+
+export function renderMarkdown(source, { addHeadingIds = false } = {}) {
   const root = el("div", null, "md");
   const lines = String(source || "").replace(/\r\n/g, "\n").split("\n");
+  const headingCounts = new Map();
   let i = 0;
 
   while (i < lines.length) {
@@ -111,6 +144,9 @@ export function renderMarkdown(source) {
     if (heading) {
       const level = Math.min(4, heading[1].length);
       const h = el("h" + level, null, "md-h" + level);
+      if (addHeadingIds) {
+        h.dataset.headingId = slugifyHeading(heading[2].trim(), headingCounts);
+      }
       appendInline(h, heading[2]);
       root.append(h);
       i++;
@@ -154,28 +190,56 @@ export function renderMarkdown(source) {
       continue;
     }
 
-    // Blockquote
+    // Blockquote & GitHub-style callout alerts (> [!NOTE] .. > [!CAUTION])
     if (/^\s*>\s?/.test(line)) {
-      const bq = el("blockquote", null, "md-quote");
       const quoteLines = [];
       while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
         quoteLines.push(lines[i].replace(/^\s*>\s?/, ""));
         i++;
       }
-      quoteLines.forEach((ql, idx) => {
-        if (idx > 0) bq.append(document.createElement("br"));
-        appendInline(bq, ql);
-      });
+      const alertMatch = quoteLines[0]?.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+      const bq = el(
+        "blockquote",
+        null,
+        alertMatch ? `md-quote md-callout callout-${alertMatch[1].toLowerCase()}` : "md-quote"
+      );
+      if (alertMatch) {
+        bq.append(el("strong", alertMatch[1].toUpperCase(), "callout-label"));
+        const bodyLines = alertMatch[2] ? [alertMatch[2], ...quoteLines.slice(1)] : quoteLines.slice(1);
+        if (bodyLines.length) bq.append(document.createElement("br"));
+        bodyLines.forEach((ql, idx) => {
+          if (idx > 0) bq.append(document.createElement("br"));
+          appendInline(bq, ql);
+        });
+      } else {
+        quoteLines.forEach((ql, idx) => {
+          if (idx > 0) bq.append(document.createElement("br"));
+          appendInline(bq, ql);
+        });
+      }
       root.append(bq);
       continue;
     }
 
-    // Unordered list
+    // Unordered list (including task list items: - [ ] / - [x])
     if (/^\s*[-*•]\s+/.test(line)) {
       const ul = el("ul", null, "md-list");
       while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
         const li = el("li");
-        appendInline(li, lines[i].replace(/^\s*[-*•]\s+/, ""));
+        const content = lines[i].replace(/^\s*[-*•]\s+/, "");
+        const task = content.match(/^\[([ xX])\]\s+(.*)$/);
+        if (task) {
+          li.className = "md-task-item";
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.disabled = true;
+          box.checked = task[1].toLowerCase() === "x";
+          box.setAttribute("aria-hidden", "true");
+          li.append(box, " ");
+          appendInline(li, task[2]);
+        } else {
+          appendInline(li, content);
+        }
         ul.append(li);
         i++;
       }

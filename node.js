@@ -36,7 +36,13 @@ function traceRoute(path) {
     clean === "workbenches/install" ||
     clean === "workbenches/create" ||
     clean === "workbenches/mount" ||
-    clean === "session/rotate"
+    clean === "session/rotate" ||
+    clean === "files/tree" ||
+    clean === "files/read" ||
+    clean === "files/raw" ||
+    clean === "files/write" ||
+    clean === "terminal/sessions" ||
+    clean === "browser/tabs"
   ) {
     return clean;
   }
@@ -171,6 +177,47 @@ export function link(origin, initialToken) {
         blob: await res.blob(),
         contentType: res.headers.get("content-type") || "application/octet-stream",
       };
+    },
+    async uploadAttachment(blob, filename) {
+      const safeName = String(filename || "attachment.bin").replace(/[\r\n/\\]/g, "_").slice(0, 120) || "attachment.bin";
+      const start = performance.now();
+      let response;
+      try {
+        response = await fetch(origin + "/api/v1/attachments", {
+          method: "POST",
+          body: blob,
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": blob.type || "application/octet-stream",
+            "X-EVI-Filename": safeName,
+          },
+          signal,
+          credentials: "omit",
+          redirect: "error",
+          cache: "no-store",
+          referrerPolicy: "no-referrer",
+        });
+      } finally {
+        trace("api", {
+          route: "attachments",
+          status: response?.status || 0,
+          ms: Math.round(performance.now() - start),
+        });
+      }
+      if (!response.ok) {
+        let detail = "";
+        try {
+          const parsed = await response.json();
+          if (parsed && typeof parsed.message === "string") detail = parsed.message;
+        } catch { /* ignore */ }
+        throw Object.assign(new Error(detail || "Upload failed (HTTP " + response.status + ")."), { status: response.status });
+      }
+      return response.json();
+    },
+    wsOrigin() {
+      const u = new URL(origin);
+      u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+      return u.origin;
     },
     close() {
       token = "";

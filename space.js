@@ -83,8 +83,99 @@ const prefs = createPrefs({
   },
 });
 
+let pendingChatContext = null;
+
+function renderChatContextStrip() {
+  const strip = $("chat-context-strip");
+  if (!strip) return;
+  strip.replaceChildren();
+  if (!pendingChatContext) {
+    strip.hidden = true;
+    return;
+  }
+  strip.hidden = false;
+  const chip = el("span", null, "chat-ctx-chip");
+  chip.append(el("span", pendingChatContext.label));
+  const clear = el("button", null, "chat-ctx-clear");
+  clear.type = "button";
+  clear.append(icon("cross"));
+  clear.setAttribute("aria-label", "Remove attached context");
+  clear.onclick = () => {
+    pendingChatContext = null;
+    renderChatContextStrip();
+  };
+  chip.append(clear);
+  strip.append(chip);
+}
+
+async function attachSurfaceContextToChat(payload) {
+  if (!payload) return;
+  const s = session;
+  if (payload.kind === "workbench_file" && payload.workbench && payload.path) {
+    const lineLabel =
+      payload.startLine && payload.endLine
+        ? `:${payload.startLine}-${payload.endLine}`
+        : payload.page
+          ? ` · p.${payload.page}`
+          : "";
+    pendingChatContext = {
+      kind: "workbench_file",
+      workbench: payload.workbench,
+      path: payload.path,
+      start_line: payload.startLine || undefined,
+      end_line: payload.endLine || undefined,
+      label: `WB · ${payload.workbench}/${payload.path}${lineLabel}`,
+      attachments: [],
+    };
+    if (payload.excerpt && payload.excerpt.trim() && payload.startLine) {
+      pendingChatContext.excerpt = payload.excerpt.trim().slice(0, 2000);
+    }
+    renderChatContextStrip();
+    workspace.focusChat();
+    return;
+  }
+  if (s?.online && payload.attachmentId) {
+    pendingChatContext = {
+      kind: "attachment",
+      label: payload.label || payload.name || payload.attachmentId,
+      attachments: [payload.attachmentId],
+    };
+    renderChatContextStrip();
+    workspace.focusChat();
+    return;
+  }
+  if (s?.online && (payload.blob || payload.fullText)) {
+    try {
+      const blob =
+        payload.blob || new Blob([String(payload.fullText)], { type: "text/plain;charset=utf-8" });
+      const res = await s.uploadAttachment(blob, payload.filename || payload.name || "context.txt");
+      const att = res?.attachment;
+      if (att?.id) {
+        pendingChatContext = {
+          kind: "attachment",
+          label: `${att.name || payload.name}${payload.page ? ` · p.${payload.page}` : ""}`,
+          attachments: [att.id],
+          excerpt: payload.excerpt ? String(payload.excerpt).slice(0, 1200) : "",
+        };
+        renderChatContextStrip();
+        workspace.focusChat();
+        notice(`Attached ${att.name} to Chat.`);
+        return;
+      }
+    } catch (err) {
+      notice("Could not attach file: " + err.message);
+    }
+  }
+  if (payload.excerpt) {
+    workspace.focusChat(`Regarding ${payload.name || "active tab"}:\n\`\`\`\n${String(payload.excerpt).slice(0, 2000)}\n\`\`\`\n`);
+  } else {
+    workspace.focusChat(`Regarding ${payload.name || payload.path || "active tab"}: `);
+  }
+}
+
 const workspace = createWorkspace({
   field,
+  getSession: () => session,
   onDrawerOpen(name) {
     if (name === "Sortie") panels.renderSortieDrawer();
     else if (name === "Artefacts") panels.renderArtefactsDrawer();
@@ -93,6 +184,7 @@ const workspace = createWorkspace({
   onDomainRequest(now) {
     updateDomainLabels(now);
   },
+  onSendToChat: payload => attachSurfaceContextToChat(payload),
 });
 
 const panels = createPanels({
@@ -207,6 +299,9 @@ function controls() {
   $("leave").textContent = s ? "Disconnect" : "Link node";
   $("open-bug-node").hidden = !online;
   $("rotate-token").hidden = !online;
+  const surfCaps = s?.capabilities?.surfaces || {};
+  $("open-terminal-btn").hidden = !online || surfCaps.terminal === "off";
+  $("open-browser-btn").hidden = !online || surfCaps.browser === "off";
 
   // Model readout in 2-level header
   $("model-label").textContent = state?.model || "Not linked";
@@ -787,6 +882,11 @@ function onEvent(s, name, data) {
           s.workbenches = Array.isArray(value?.workbenches) ? value.workbenches : [];
           panels.renderWorkbenchesDrawer();
           panels.renderMonitor();
+          workspace.refreshWorkbenchTree();
+        });
+        updateRead(s, "capabilities", value => {
+          s.capabilities = value || {};
+          controls();
         });
         s.api("client/surface", ACTIVE_SPACE_SURFACE_MANIFEST).catch(() => {});
         if (first) {
@@ -1046,6 +1146,8 @@ function reset(reason = "") {
   }
   $("pending").hidden = $("reply").hidden = true;
   $("token").value = draft.value = "";
+  pendingChatContext = null;
+  renderChatContextStrip();
   draft.readOnly = false;
   $("problem").textContent = reason;
   $("history").append(caption("Conversation history will appear here."));
@@ -1149,6 +1251,31 @@ $("rotate-token").onclick = () => {
 
 $("discuss-mission").onclick = () => {
   workspace.focusChat("Let's plan a new mission: ");
+};
+
+let terminalTabSeq = 0;
+let browserTabSeq = 0;
+
+$("open-terminal-btn").onclick = () => {
+  if (!session?.online) return;
+  const n = ++terminalTabSeq;
+  workspace.openSurface(
+    `terminal:${n}`,
+    n === 1 ? "Terminal" : `Terminal ${n}`,
+    { kind: "terminal", capabilities: session.capabilities?.surfaces || {} },
+    { tooltip: "Operator Terminal", sessionOwned: true }
+  );
+};
+
+$("open-browser-btn").onclick = () => {
+  if (!session?.online) return;
+  const n = ++browserTabSeq;
+  workspace.openSurface(
+    `browser:${n}`,
+    n === 1 ? "Browser" : `Browser ${n}`,
+    { kind: "browser", url: "https://example.com", capabilities: session.capabilities?.surfaces || {} },
+    { tooltip: "Embedded Browser (CDP)", sessionOwned: true }
+  );
 };
 
 let bugBusy = false;
@@ -1300,9 +1427,26 @@ $("composer").onsubmit = async event => {
         notice("No active turn to stop.");
       }
     } else {
-      const result = await s.api("chat", { text, surface: ACTIVE_SPACE_SURFACE_MANIFEST.client_id });
+      const chatPayload = { text, surface: ACTIVE_SPACE_SURFACE_MANIFEST.client_id };
+      if (pendingChatContext) {
+        if (pendingChatContext.kind === "workbench_file") {
+          chatPayload.active_context = {
+            kind: "workbench_file",
+            workbench: pendingChatContext.workbench,
+            path: pendingChatContext.path,
+            start_line: pendingChatContext.start_line,
+            end_line: pendingChatContext.end_line,
+          };
+        }
+        if (Array.isArray(pendingChatContext.attachments) && pendingChatContext.attachments.length) {
+          chatPayload.attachments = pendingChatContext.attachments;
+        }
+      }
+      const result = await s.api("chat", chatPayload);
       if (s !== session) return;
       draft.value = "";
+      pendingChatContext = null;
+      renderChatContextStrip();
       $("history").querySelector(".chat-welcome")?.remove();
       if (s.completed !== result.event_id && s.online) {
         s.pending = result.event_id;

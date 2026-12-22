@@ -2,8 +2,9 @@
 
 A desktop-first, zero-build browser & PWA workspace for [EVI-core](https://github.com/bertigerr/EVI-core)
 speaking the [v1 UI API](https://github.com/bertigerr/EVI-core/blob/main/docs/UI_API.md).
-Zero runtime dependencies, no bundler, no external CDNs. Requires a modern browser with
-ES modules, Popover API, CSS Container Queries, and streaming `fetch()`.
+No bundler, no Node runtime, no external CDNs (optional rich viewers/editors are lazily loaded
+from self-hosted MIT/Apache-2.0 bundles in `vendor/`, tracked in `vendor/MANIFEST.json`).
+Requires a modern browser with ES modules, Popover API, CSS Container Queries, WebSocket, and streaming `fetch()`.
 
 ## Start a session
 
@@ -51,13 +52,29 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
   - **Workbenches:** mount, create, Git-install, sync, health-check, approve declared brokers,
     scaffold/distill/test/approve/share deterministic skills, and run installed skills
     (`POST /api/v1/skills/run`) with `evi.workstation.v1` cards and connector status checks.
-  - **Explorer:** read-only local directory tree (`showDirectoryPicker` with `webkitdirectory` and
-    file-picker fallbacks) supporting text previews up to 1 MiB and images up to 12 MiB.
+  - **Explorer & Active Space Surfaces:** keep-alive multi-tab `Surface Deck` with **Mounted Workbenches**
+    (shared with EVI `fs_read`, optimistic SHA-256 write lock) and **Local Device** folders (`showDirectoryPicker`
+    `readwrite` with fallback). Supports viewing, rendering, and editing `.md` (safe DOM + TOC + Split),
+    `.adoc` (offline `Asciidoctor.js` Web Worker `safe: "secure"`), `.pdf` (offline `PDF.js` with search,
+    `#page=N`, extracted text, and Pilot Log notes), `.json` (lazy Tree / Table / Source + live validation),
+    `.html` (strict null-origin `sandbox` Static/Interactive preview), code (`CodeMirror 6`), images, and
+    skill artifacts.
+  - **Operator Terminal & Embedded Browser:**
+    - **Terminal (`xterm.js` + loopback WS):** `Workbench Sandbox (bwrap)`, read-only `Sortie` worker logs,
+      and opt-in `Host Shell` (`evi up --ui --enable-terminal`), with single-use first-frame WS tickets and
+      instant revocation on `session/rotate`.
+    - **Browser (Level-2 CDP Bridge):** isolated per-node Chromium profile (`$EVI_HOME/browser-profile`) or
+      loopback `--browser-cdp http://127.0.0.1:<port>`, interactive HiDPI `<canvas>` with Cyrillic/IME support,
+      and explicit **Read page → EVI** / **Screenshot → EVI** scrubbed co-browsing snapshots.
+  - **Fullscreen Modes:** **Stage Fullscreen** (`F` / `Ctrl+Shift+F`, maximizes active tab to 100% of the
+    browser window) and **OS Fullscreen** (Browser Fullscreen API), with automatic keyboard capture so `Esc`
+    reaches editors, terminal (`vim`), and web apps instead of closing tabs.
 - **Live Surface Discovery:** Active Space (`surface_manifest.js`) and Classic HUD register their
   declarative `evi.ui_surface.v1` layout with `POST /api/v1/client/surface` so ROOT `self_inspect`
   guides the user accurately through the active interface.
-- **Shortcuts:** `Ctrl/Cmd+K` opens settings, `F` expands the off-thread terrain field, `Esc`
-  steps back through focus mode → drawer → dock → promoted space → Workspace.
+- **Shortcuts:** `Ctrl/Cmd+K` opens settings, `F` / `Ctrl+Shift+F` maximizes Active Space, `Ctrl/Cmd+S`
+  saves the active document, `Alt+F` expands the off-thread terrain field, `Esc` steps back through
+  fullscreen → drawer → dock → promoted space → Home (when not captured by an editor/terminal/browser).
 
 ## Local Diagnostics (`--verbose`)
 

@@ -1,0 +1,91 @@
+{
+  "schema": "evi.ui_vendor.v1",
+  "packages": [
+    {
+      "package": "pdfjs-dist",
+      "version": "4.10.38",
+      "license": "Apache-2.0",
+      "source_url": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-4.10.38.tgz",
+      "tarball_integrity": "sha512-/Y3fcFrXEAsMjJXeL9J8+ZG9U01LbuWaYypvDW2ycW1jL269L3js3DVBjDJ0Up9Np1uqDXsDrRihHANhZOlwdQ==",
+      "files": {
+        "pdfjs/pdf.min.mjs": {
+          "bytes": 352645,
+          "sha256": "27fc2a057a00f92a4334ad06e17dbd7259912954e9fb7f76400bcca5fd190a9c"
+        },
+        "pdfjs/pdf.worker.min.mjs": {
+          "bytes": 1375838,
+          "sha256": "1baa1844c89c80a5b2797c916e75ab29254be46d8e9cb53cb6364d7aad84be36"
+        }
+      }
+    },
+    {
+      "package": "@asciidoctor/core",
+      "version": "2.2.8",
+      "license": "MIT",
+      "source_url": "https://registry.npmjs.org/@asciidoctor/core/-/core-2.2.8.tgz",
+      "tarball_integrity": "sha512-oozXk7ZO1RAd/KLFLkKOhqTcG4GO3CV44WwOFg2gMcCsqCUTarvMT7xERIoWW2WurKbB0/ce+98r01p8xPOlBw==",
+      "files": {
+        "asciidoctor/asciidoctor.min.js": {
+          "bytes": 764810,
+          "sha256": "3eeab46f46c95b91bb4db2680404ade562411999b41ea3ef9d8592261e2c7a22"
+        }
+      }
+    },
+    {
+      "package": "@xterm/xterm",
+      "version": "5.5.0",
+      "license": "MIT",
+      "source_url": "https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz",
+      "tarball_integrity": "sha512-hqJHYaQb5OptNunnyAnkHyM8aCjZ1MEIDTQu1iIbbTD/xops91NB5yq1ZK/dC2JDbVWtF23zUtl9JE2NqwT87A==",
+      "files": {
+        "xterm/xterm.umd.js": {
+          "bytes": 289441,
+          "sha256": "1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495"
+        },
+        "xterm/xterm.css": {
+          "bytes": 5559,
+          "sha256": "ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6"
+        }
+      }
+    },
+    {
+      "package": "@xterm/addon-fit",
+      "version": "0.10.0",
+      "license": "MIT",
+      "source_url": "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.10.0.tgz",
+      "tarball_integrity": "sha512-UFYkDm4HUahf2lnEyHvio51TNGiLK66mqP2JoATy7hRZeXaGMRDr00JiSF7m63vR5WKATF605yEggJKsw0JpMQ==",
+      "files": {
+        "xterm/addon-fit.umd.js": {
+          "bytes": 1497,
+          "sha256": "bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089"
+        }
+      }
+    },
+    {
+      "package": "codemirror",
+      "version": "6.0.1",
+      "license": "MIT",
+      "source_url": "https://esm.sh/codemirror@6.0.1?bundle&target=es2022",
+      "files": {
+        "codemirror/codemirror.core.mjs": {
+          "bytes": 371241,
+          "sha256": "547d2cc925e0247cf586f717cb954c782ede90a5bd22fe478caef39aa3fbb701"
+        },
+        "codemirror/codemirror.bundle.mjs": {
+          "bytes": 3878,
+          "sha256": "9d3375832c2dd733833770ed6702d47cade6bbd8665bb3925ab52f1e7a4bb925"
+        }
+      }
+    }
+  ],
+  "wrappers": {
+    "asciidoctor/adoc-worker.js": {
+      "bytes": 830,
+      "sha256": "b58012559dfec53277f44150c4e9ce08674ca4dd0379268e8c985e89cd462ce8"
+    },
+    "xterm/xterm.bundle.mjs": {
+      "bytes": 1406,
+      "sha256": "b4316b119a53856a1dcc23e29b8f1256db5c203236f581bc27564608730fd8b8"
+    }
+  }
+}
