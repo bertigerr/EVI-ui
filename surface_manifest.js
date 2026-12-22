@@ -100,7 +100,7 @@ export const ACTIVE_SPACE_SURFACE_MANIFEST = Object.freeze({
     },
     {
       goal: "Review or approve reflection diffs",
-      how: "Right Rail → Artefacts → inspect patch → Approve or Reject (SOUL.md needs explicit confirm).",
+      how: "Right Rail → Artefacts → inspect patch → Approve or Reject.",
     },
     {
       goal: "Install or sync team tools and share a tool",

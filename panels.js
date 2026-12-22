@@ -585,9 +585,8 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       workspace.openDocument("diff:" + diff.id, diff.target || diff.id, host => {
         host.append(
           renderDiffReviewer(diff, {
-            async onApprove(id, confirmSoul) {
-              const body = confirmSoul ? { confirm_soul: true } : {};
-              await s.api("diffs/" + encodeURIComponent(id) + "/approve", body);
+            async onApprove(id) {
+              await s.api("diffs/" + encodeURIComponent(id) + "/approve", {});
               notice("Approved and applied: " + diff.target);
               workspace.closeTab("diff:" + id);
               onRefreshAll();

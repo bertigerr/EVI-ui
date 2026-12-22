@@ -169,7 +169,7 @@ export function renderDiffReviewer(diff, { onApprove, onReject, onRevise }) {
       el(
         "p",
         isSoul
-          ? "Modifying identity/SOUL.md changes core behavioral directives. Explicit confirmation is required before applying."
+          ? "Modifying identity/SOUL.md changes core behavioral directives. Review carefully before applying."
           : "This proposal touches a skill target. Review every line carefully before applying."
       )
     );
@@ -193,15 +193,6 @@ export function renderDiffReviewer(diff, { onApprove, onReject, onRevise }) {
 
   // Layer 3: Sticky action footer (strictly NO autofocus on Approve)
   const footer = el("div", null, "sticky-actions");
-  let soulCheckbox = null;
-  if (isSoul) {
-    const gate = el("label", null, "soul-gate");
-    soulCheckbox = el("input");
-    soulCheckbox.type = "checkbox";
-    gate.append(soulCheckbox, el("span", "Confirm editing identity/SOUL.md (required)"));
-    footer.append(gate);
-  }
-
   const statusLine = el("p", "", "status-note");
   const rejectBtn = el("button", "Reject", "action danger");
   rejectBtn.type = "button";
@@ -209,18 +200,12 @@ export function renderDiffReviewer(diff, { onApprove, onReject, onRevise }) {
   reviseBtn.type = "button";
   const approveBtn = el("button", "Approve & Apply", "action ok");
   approveBtn.type = "button";
-  approveBtn.disabled = Boolean(diff.stale || isSoul);
-
-  if (soulCheckbox) {
-    soulCheckbox.onchange = () => {
-      approveBtn.disabled = Boolean(diff.stale) || !soulCheckbox.checked;
-    };
-  }
+  approveBtn.disabled = Boolean(diff.stale);
 
   const setBusy = busy => {
     rejectBtn.disabled = busy;
     reviseBtn.disabled = busy;
-    approveBtn.disabled = busy || Boolean(diff.stale) || (isSoul && !soulCheckbox?.checked);
+    approveBtn.disabled = busy || Boolean(diff.stale);
   };
 
   rejectBtn.onclick = async () => {
@@ -241,7 +226,7 @@ export function renderDiffReviewer(diff, { onApprove, onReject, onRevise }) {
     setBusy(true);
     statusLine.textContent = "Applying verified patch…";
     try {
-      await onApprove(diff.id, Boolean(soulCheckbox?.checked));
+      await onApprove(diff.id);
     } catch (err) {
       statusLine.className = "status-note err";
       statusLine.textContent = err.message;

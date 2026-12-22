@@ -47,7 +47,7 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
   - **Sortie:** live worker PCBs with `Approve`, `Kill` (inline confirmed), and `Resume` + answer
     (`POST /api/v1/workers/<pid>/action`). Active workers drive a soft terrain wake.
   - **Artefacts:** 3-layer Anti-Blind-Approve reflection diff reviewer (`Approve` without autofocus,
-    mandatory confirmation gate for `identity/SOUL.md`, `Reject`, `Ask to revise`) plus staged skills.
+    `Reject`, `Ask to revise`) plus staged skills.
   - **Workbenches:** mount, create, Git-install, sync, health-check, approve declared brokers,
     scaffold/distill/test/approve/share deterministic skills, and run installed skills
     (`POST /api/v1/skills/run`) with `evi.workstation.v1` cards and connector status checks.
