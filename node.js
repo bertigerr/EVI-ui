@@ -1,0 +1,67 @@
+// UI API v1. A session owns all in-flight requests, including the event stream.
+export function nodeOrigin(address) {
+  const url = new URL(address);
+  const local = ["127.0.0.1", "localhost"].includes(url.hostname);
+  if (!(url.protocol === "https:" || (local && url.protocol === "http:")) ||
+      url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+    throw new Error("Use a loopback HTTP or trusted HTTPS origin without a path or credentials.");
+  }
+  return url.origin;
+}
+
+export function link(origin, token) {
+  const controller = new AbortController();
+  const { signal } = controller;
+
+  async function request(path, body) {
+    const headers = { Authorization: "Bearer " + token };
+    if (body) headers["Content-Type"] = "application/json";
+    const response = await fetch(origin + "/api/v1/" + path, {
+      method: body ? "POST" : "GET",
+      body: body ? JSON.stringify(body) : undefined,
+      headers, signal, credentials: "omit", redirect: "error", cache: "no-store",
+      referrerPolicy: "no-referrer"
+    });
+    if (!response.ok) {
+      const message = response.status === 401 ? "Invalid or expired session token." :
+        response.status === 403 ? "This UI origin is not allowed by the node." :
+        "Node returned HTTP " + response.status + ".";
+      throw Object.assign(new Error(message), { status: response.status });
+    }
+    return response;
+  }
+
+  // Fetch rather than EventSource: credentials never enter a URL.
+  async function events(consume) {
+    const res = await request("events");
+    if (!res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      throw new Error("Expected an EVI event stream. Check the node URL.");
+    }
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    try {
+      while (!signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buffer += value;
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop();
+        for (const frame of frames) {
+          if (signal.aborted) return;
+          const lines = frame.split(/\r?\n/);
+          const event = lines.find(line => line.startsWith("event:"))?.slice(6).trim();
+          const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5)).join("\n");
+          if (event && data) consume(event, JSON.parse(data));
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  }
+
+  return {
+    origin, signal, events,
+    async api(path, body) { return (await request(path, body)).json(); },
+    close() { token = ""; controller.abort(); }
+  };
+}

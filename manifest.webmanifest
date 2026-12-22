@@ -1,11 +1,11 @@
 {
-  "name": "EVI Vector Holo-HUD",
-  "short_name": "EVI HUD",
-  "description": "Zero-build, offline-first Vector HUD browser/PWA cockpit for EVI (evi up --ui).",
+  "name": "EVI Active Space",
+  "short_name": "EVI",
+  "description": "Local workspace for EVI (evi up --ui).",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#06080b",
-  "theme_color": "#06080b",
+  "background_color": "#191d23",
+  "theme_color": "#191d23",
   "icons": [
     {
       "src": "/icon.svg",

@@ -1,9 +1,54 @@
-# EVI-ui — Vector Holo-HUD for EVI (`v1.0.0`)
+# EVI-ui — Active Space (v2 preview)
 
-**Zero-build, offline-first FUI (Vector HUD) browser/PWA cockpit for [EVI (`evi`)](https://github.com/bertigerr/EVI-core) `v1.0.0+` and [EVI-workstation](https://github.com/bertigerr/EVI-workstation).**
+A zero-build browser workspace for [EVI-core](https://github.com/bertigerr/EVI-core)
+using the existing [v1 UI API](https://github.com/bertigerr/EVI-core/blob/main/docs/UI_API.md).
+No package manager, external assets or runtime libraries. Use a modern browser with
+ES modules, the Popover API and streaming fetch.
 
-- **Zero dependencies & zero build step:** pure HTML, CSS, SVG, and vanilla ES2022 (`serve.py` uses Python 3.12+ stdlib only). No Node/npm, no Rust/Tauri, no external font CDNs — works cleanly in air-gapped and corporate environments.
-- **Security-first (`docs/UI_API.md`):** connects via `Authorization: Bearer <token>` header only; keeps the session token strictly in JavaScript RAM (never `localStorage`, `sessionStorage`, or URL query parameters).
+## Start a session
+
+1. Start the node with `evi up --ui`. In a second terminal, run
+   `python3 EVI-ui/serve.py --open` from the parent of this checkout.
+2. Open `http://127.0.0.1:8787/`. Check the **Node URL**. It normally reads
+   `http://127.0.0.1:7700`. Use `serve.py --node http://127.0.0.1:7701`
+   to prefill a different port.
+3. Read the token from the path printed by the node (default: `~/.evi/runtime/ui.token`).
+   Paste it into **Session token** and choose **Link node**. Never put the token in a URL.
+4. Send a message with Enter; use Shift+Enter for a line break. The square button stops
+   the node's active turn. Select the node name at the top left to disconnect.
+
+Use loopback HTTP, not `file://`. For a remote node, use a trusted HTTPS endpoint
+and allow the **browser's origin** on the node with `evi up --ui --ui-origin <origin>`.
+The UI sends the Bearer token in request headers only. A reload or disconnect
+clears the session. A transient stream failure retries with backoff and refreshes
+history without resending messages. Only display preferences persist in browser storage.
+
+## Working in Active Space
+
+- **Chat** loads the last 80 messages, shows streaming text and tool previews, and
+  supports cancellation. No simulated answers or placeholder metrics.
+- **Missions** shows open task cards. **Memory** opens global state, profile and identity.
+  Use the arrow on any left panel to move it to the center without losing a draft.
+- **Sortie** shows recent workers, blockers and result previews. **Artefacts** opens
+  pending reflection diffs. **Workbenches** lists mounts and installed skills.
+  These views are read-only. Reopen a detail to see its latest snapshot.
+- **Explorer** opens local text files up to 1 MiB per file. A preview is not an
+  upload or a chat attachment. The browser does not execute file contents.
+- **Ctrl/Cmd+K** opens appearance settings. **F** expands the animated field.
+  **Esc** returns to work. Reduced-motion preferences are respected.
+
+For a quick smoke test, send a message on a test node, expand Chat while a draft is
+present, return it to the dock, open Memory, then disconnect. Check that the thread,
+draft and opened documents disappear. Reconnect and verify that the node history
+returns without duplicate messages.
+
+## Classic HUD
+
+The original v1 client remains available at [`/hud.html`](hud.html) or through
+**Settings → Open classic HUD**. It starts in mock mode. Choose **LINK NODE** and
+**CONNECT LIVE** to use model selection, epoch rotation, worker controls, Pilot Log
+or direct workstation queries. Sessions are not shared across pages.
+
 - **Single-window adaptive HUD:**
   - **Top Telemetry Ribbon:** node status, clickable **`MODEL` → LLM Roster** (`GET /api/v1/models`, live **`CUSTOM API` gateway probe** via `POST /api/v1/models/probe` for LiteLLM / OpenRouter / vLLM / self-hosted endpoints, and hot `POST /api/v1/models/select` with clean epoch rotation), `EPOCH #N`, conditional event badges (`STREAMING`, `ROTATE DUE`, `HARD OOM`, `RECONNECTING`), `LINK NODE`, `Ctrl+K`, and `[≡]` Menu (`PILOT LOG`, Optics themes, 3-Col/2-Col grid, widget toggles).
   - **Primary Stage (`COMMS`):** real-time SSE token streaming (`text_delta`), live tool execution pills (`tool_start → tool_end` with `evi.workstation.v1` structured cards & `Draft Preview` rendering), Telegram channel badges, and cooperative turn **`ABORT`** (`POST /api/v1/chat/cancel`).
@@ -13,53 +58,6 @@
     3. **`03 · TASKS`** — real `task_cards` (`open`, `review`, `blocked`) expanding into a 2-column board in center stage.
     4. **`04 · SORTIE MONITOR`** — worker PCB lifecycle (`RUNNING`, `VERIFYING`, `BLOCKED_QUESTION`, `BLOCKED_APPROVAL`) with `APPROVE`, `KILL`, and `RESUME` + `answer` controls, expanding into a Master-Detail inspector.
   - **Hidden by default (`≡` / `Ctrl+K`):** **`PILOT LOG`** slide-over drawer (`GET`/`POST /api/v1/pilot-log`) and an optional sandboxed **`IFRAME`** widget slot.
-
----
-
-## Quick Start (Any Linux, WSL2, macOS, or Windows Machine)
-
-### 1. Start EVI with the local UI API (`v1.0.0+`)
-
-```bash
-evi up --ui
-```
-
-Print the ephemeral session token (generated per run in `~/.evi/runtime/ui.token`):
-
-```bash
-cat ~/.evi/runtime/ui.token
-```
-
-### 2. Clone and serve `EVI-ui` on loopback
-
-```bash
-git clone https://github.com/bertigerr/EVI-ui.git
-python3 EVI-ui/serve.py --open
-```
-
-Open `http://127.0.0.1:8787/`, click **`LINK NODE`**, paste the token from `ui.token`, and click **`CONNECT LIVE`**.
-
-> **Note:** Always serve `EVI-ui` over loopback HTTP (`serve.py`) rather than opening `index.html` via `file://` — browsers send `Origin: null` for `file://`, which `evi up --ui` rejects with HTTP `403`.
-
-### Remote Access (Tailscale Serve)
-
-If running EVI on a remote Linux node behind `tailscale serve`:
-
-```bash
-evi up --ui --ui-origin https://my-node.tail1234.ts.net
-```
-
-Enter `https://my-node.tail1234.ts.net` as the Node Base URL in `LINK NODE`.
-
-### Connecting `EVI-workstation` (Optional)
-
-Mount [EVI-workstation](https://github.com/bertigerr/EVI-workstation) and authorize its broker skills:
-
-```bash
-evi workbench mount /path/to/EVI-workstation --approve-brokers
-```
-
-`02 · EXTERNAL LINKS` will automatically discover configured Jira/GitLab/GitHub/Confluence/Notion/Rocket.Chat/Slack/Mail accounts via `POST /api/v1/skills/run`.
 
 ## License
 

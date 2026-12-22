@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency loopback HTTP server for EVI Vector Holo-HUD (`EVI-ui`).
+"""Zero-dependency loopback HTTP server for EVI Active Space (`EVI-ui`).
 
 Serves static assets strictly on 127.0.0.1 so browsers send a valid loopback
 Origin (`http://127.0.0.1:<port>`) accepted by `evi up --ui`.
@@ -31,7 +31,7 @@ class _HUDHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Serve EVI-ui locally on 127.0.0.1.")
+    parser = argparse.ArgumentParser(description="Serve EVI Active Space locally on 127.0.0.1.")
     parser.add_argument("--port", type=int, default=8787, help="Loopback port (default: 8787)")
     parser.add_argument("--open", action="store_true", help="Open the HUD in the default browser")
     parser.add_argument(
@@ -52,10 +52,10 @@ def main(argv: list[str] | None = None) -> int:
 
         url += "?" + urlencode({"node": args.node.strip()})
 
-    print(f"EVI-ui Vector Holo-HUD listening on {url}", flush=True)
+    print(f"EVI Active Space listening on {url}", flush=True)
     print("  1. Start EVI UI API:  evi up --ui", flush=True)
     print("  2. Read session token:    cat ~/.evi/runtime/ui.token", flush=True)
-    print("  3. Click LINK NODE in the top ribbon and paste the token (kept in RAM only).", flush=True)
+    print("  3. Paste the token and click Link node (token kept in RAM only).", flush=True)
     if args.open:
         webbrowser.open(url)
     try:
