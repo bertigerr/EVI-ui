@@ -15,8 +15,11 @@ import json
 import logging
 import logging.handlers
 import os
+import re
+import shutil
 import signal
 import stat
+import subprocess
 import sys
 import threading
 import tomllib
@@ -174,6 +177,46 @@ def read_default_node_profile() -> str:
             os.close(fd)
     value = raw.decode("utf-8", errors="ignore").strip().lower()
     return value if value in PROFILE_DEFAULTS else "personal"
+
+
+_SAFE_LOOPBACK_URL_RE = re.compile(r"^http://127\.0\.0\.1:\d+/[A-Za-z0-9._:/?=%-]*$")
+
+
+def _is_wsl() -> bool:
+    if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
+        return True
+    try:
+        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+    except OSError:
+        return False
+
+
+def _open_browser(url: str) -> bool:
+    """Open a loopback UI URL in the user's browser, including Windows browser from WSL2."""
+    if not _SAFE_LOOPBACK_URL_RE.fullmatch(url):
+        return False
+    if _is_wsl():
+        for candidate in (
+            shutil.which("wslview"),
+            shutil.which("explorer.exe"),
+            "/mnt/c/Windows/explorer.exe",
+        ):
+            if candidate and os.access(candidate, os.X_OK):
+                try:
+                    subprocess.Popen(
+                        [candidate, url],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                    return True
+                except OSError:
+                    continue
+    try:
+        return bool(webbrowser.open(url))
+    except (webbrowser.Error, OSError):
+        return False
 
 
 def profile_home(profile: str) -> Path:
@@ -604,8 +647,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("  Auto-link: enabled on same-origin loopback (token kept in RAM only)", flush=True)
         print("  Start EVI UI API:  evi up --ui", flush=True)
-    if args.open:
-        webbrowser.open(url)
+    if args.open and not _open_browser(url):
+        print(f"  Could not auto-open browser. Open manually: {url}", flush=True)
     try:
         server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
