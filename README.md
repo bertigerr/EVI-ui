@@ -29,9 +29,13 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
 
 - **Instrument Panel:** visual node profiles (`Personal` / `Work` label, saved URL, custom
   accent swatches — never tokens), device date/time, dark/light theme, live **Resources Monitor**
-  (`Messengers`, `Workbenches`, `Agents`), 2-level **Model Monitor** (`EP`, `KV %`, `CTX %`),
-  and **Settings (`Ctrl/Cmd+K`)** (`Display` PPI/scale, `Appearance` optical glass / frosted prism
-  cursor / living field or ridge terrain sliders, `Monitor` visibility).
+  (`Messengers`, `Workbenches`, `Agents`, plus a compact **Guards** pill when protections are
+  relaxed), 2-level **Model Monitor** (`EP`, `KV %`, `CTX %`, epoch rotation & auto-reflection),
+  and **Settings (`Ctrl/Cmd+K`)** (`Display` PPI/scale, `Appearance`, `Monitor`, **`Services`**
+  connector catalog with `O/I` toggles, Cloud/Self-hosted setup, custom URL + API key endpoints
+  and write-only `.creds/`, and **`Access`** for shell/terminal modes, DLP Secret filter / Guard
+  mode, unified skill access, optional `EVI-agent` native CLI profiles, and one-click reset to
+  safe defaults).
 - **Left Dock (`Chat`, `Missions`, `Memory`):** collapse/expand or promote any slot into Active
   Space without losing drafts or scroll position.
   - **Chat:** streaming `text_delta`, live transmitting canvas ribbon, collapsible tool timeline

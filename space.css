@@ -674,9 +674,10 @@ body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
 #monitor-groups label { cursor: pointer; margin: 0; padding: .24rem 0 .24rem 1.1rem }
 #monitor-groups label:first-child { padding-left: 0; color: var(--ink); font-weight: 550 }
 #monitor-groups label:hover { color: var(--accent) }
-#tuning { overflow-y: auto; width: min(22.5rem, 96vw); top: calc(var(--top) + 5px); right: min(.72rem, 2vw) }
+#tuning { overflow-y: auto; width: min(23.5rem, 96vw); max-height: calc(100dvh - var(--top) - 1.5rem); top: calc(var(--top) + 5px); right: min(.72rem, 2vw) }
+#tuning.panel-wide { width: min(35rem, 95vw) }
 #tuning button { font-size: .84rem }
-#tuning header { justify-content: flex-start; border-bottom: 1px solid var(--cut); margin-top: -.46rem; gap: .92rem }
+#tuning header { justify-content: flex-start; border-bottom: 1px solid var(--cut); margin-top: -.46rem; gap: .78rem }
 #tuning header button[aria-controls] { padding: .72rem .04rem; border-bottom: 2px solid transparent; color: var(--dim); font-weight: 550 }
 #tuning header button[aria-pressed="true"] { border-color: var(--accent); color: var(--ink) }
 #tuning header .icon { margin-left: auto }
@@ -686,6 +687,122 @@ body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
 #window-size output { margin-left: auto }
 #tuning footer [popovertargetaction="hide"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 37%, transparent); padding-inline: 1.24rem }
 .hud-link { display: inline-block; margin-top: .95rem; font-size: .82rem }
+
+/* Top-bar guards pill & Settings -> Services / Access tabs */
+.monitor #guards-pill {
+  margin-left: auto; align-self: center; height: 1.5rem; padding: .12rem .48rem;
+  font: 600 .68rem/1 var(--mono); letter-spacing: .04em; gap: .3rem;
+  border: 1px solid var(--warning); color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  white-space: nowrap; flex: none;
+}
+.monitor #guards-pill.high {
+  border-color: var(--danger); color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.monitor #guards-pill:hover {
+  background: color-mix(in srgb, var(--warning) 18%, var(--hover));
+}
+.monitor #guards-pill.high:hover {
+  background: color-mix(in srgb, var(--danger) 20%, var(--hover));
+}
+
+#access-options, #services-options { display: flex; flex-direction: column; gap: .72rem; padding-top: .72rem }
+.access-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: .6rem;
+  border: 1px solid var(--cut); padding: .5rem .72rem; font-size: .83rem;
+  background: color-mix(in srgb, var(--paper) 65%, transparent);
+}
+.access-bar.high { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--dock)) }
+.access-bar.warn { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 8%, var(--dock)) }
+.access-bar.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--cut)) }
+.access-bar-left { display: flex; align-items: center; gap: .5rem; min-width: 0 }
+.access-bar-left strong { font-weight: 560; font-size: .83rem }
+
+.access-card { border: 1px solid var(--cut); padding: .68rem .8rem; display: flex; flex-direction: column; gap: .52rem }
+.access-card h3 { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); margin: 0 }
+.access-subhead { font-size: .75rem; font-weight: 550; color: var(--dim); margin-top: .2rem }
+.access-ctrl { display: flex; align-items: center; justify-content: space-between; gap: .65rem; font-size: .84rem; color: var(--ink) }
+.access-row-actions { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; margin-top: .25rem }
+.access-list { display: flex; flex-direction: column; gap: .42rem }
+.access-item-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .83rem }
+.access-skill-entry { display: flex; flex-direction: column; gap: .3rem }
+.access-skill-name { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; overflow-wrap: anywhere }
+.access-tag {
+  font: 600 .62rem/1 var(--mono); text-transform: uppercase; letter-spacing: .05em;
+  padding: .12rem .3rem; border: 1px solid var(--cut); color: var(--dim); flex: none;
+}
+.access-account { border-top: 1px solid var(--cut); padding-top: .45rem; display: flex; flex-direction: column; gap: .32rem }
+.access-account:first-child { border-top: 0; padding-top: 0 }
+.access-subfields { display: flex; flex-direction: column; gap: .38rem }
+.access-field { display: flex; flex-direction: column; gap: .18rem; font-size: .78rem; color: var(--soft); margin-top: 0 }
+#tuning .access-field select, .access-field input, .access-inline-input input { width: 100%; max-width: none }
+.access-inline-input { display: flex; gap: .45rem; align-items: center }
+.access-inline-input input { flex: 1 }
+.access-inline-check { display: inline-flex; align-items: center; gap: .28rem; font-size: .78rem; color: var(--soft); cursor: pointer; margin-top: 0 }
+.inline-confirm { margin-top: .25rem }
+
+/* Segmented control & hover tooltips */
+.seg {
+  display: inline-flex; align-items: stretch; border: 1px solid var(--cut);
+  background: var(--dock); flex: none;
+}
+.seg button {
+  position: relative; padding: .24rem .54rem; font-size: .76rem; color: var(--soft);
+  border-right: 1px solid var(--cut); gap: .28rem; white-space: nowrap;
+}
+.seg button:last-child { border-right: 0 }
+.seg button.is-active { background: color-mix(in srgb, var(--accent) 18%, var(--paper)); color: var(--ink); font-weight: 580 }
+.seg button.is-pending { background: color-mix(in srgb, var(--warning) 18%, var(--paper)); color: var(--ink) }
+.seg button.is-danger { background: color-mix(in srgb, var(--danger) 20%, var(--paper)); color: var(--danger); font-weight: 600 }
+.tip-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: .88rem; height: .88rem; font: 600 .62rem/1 var(--mono);
+  border: 1px solid currentColor; opacity: .72; flex: none;
+}
+.tip-pop {
+  display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 20;
+  width: min(17.5rem, 72vw); padding: .52rem .64rem;
+  background: var(--paper); color: var(--ink); border: 1px solid var(--rule);
+  box-shadow: 0 10px 28px var(--shadow); font: 400 .76rem/1.42 var(--ui);
+  white-space: normal; text-align: left; pointer-events: none;
+}
+.seg button.has-tip:hover .tip-pop,
+.seg button.has-tip:focus-visible .tip-pop { display: block }
+
+/* O/I Toggle switch */
+.switch {
+  position: relative; width: 2.15rem; height: 1.18rem; padding: 2px; flex: none;
+  border: 1px solid var(--rule); background: var(--dock); justify-content: flex-start;
+  transition: background-color .14s, border-color .14s;
+}
+.switch-thumb {
+  display: block; width: .82rem; height: .82rem; background: var(--dim);
+  transition: transform .14s, background-color .14s;
+}
+.switch.is-on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, var(--dock)) }
+.switch.is-on .switch-thumb { transform: translateX(.96rem); background: var(--accent) }
+
+/* Services catalog */
+.svc-group-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem }
+.svc-plus { padding: .08rem .46rem; font-weight: 600; line-height: 1.25 }
+.svc-entry { border-top: 1px solid var(--hair); padding-top: .45rem; display: flex; flex-direction: column; gap: .38rem }
+.svc-entry:first-of-type { border-top: 0; padding-top: 0 }
+.svc-row { display: flex; align-items: center; justify-content: space-between; gap: .55rem }
+.svc-left { display: flex; align-items: center; gap: .48rem; min-width: 0 }
+.svc-txt { display: flex; flex-direction: column; min-width: 0 }
+.svc-name { font-size: .84rem; font-weight: 530; color: var(--ink); overflow: hidden; text-overflow: ellipsis }
+.svc-sub { font-size: .73rem; color: var(--dim); overflow: hidden; text-overflow: ellipsis }
+.svc-right { display: flex; align-items: center; gap: .38rem; flex: none }
+#tuning .svc-mode { width: auto; min-width: 4.6rem; max-width: none; padding: .2rem .34rem; font-size: .76rem }
+.svc-edit { padding: .2rem .46rem; font-size: .76rem }
+.svc-form {
+  border: 1px solid var(--cut); padding: .6rem .7rem; background: var(--dock);
+  display: flex; flex-direction: column; gap: .42rem;
+}
+.svc-deploy-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem }
+.svc-deploy-lbl { font-size: .78rem; color: var(--soft) }
+.svc-pick-list { display: flex; flex-wrap: wrap; gap: .4rem }
 
 /* Notice toast */
 #notice {

@@ -53,7 +53,7 @@ function mixAccentHex(hex, light) {
   };
 }
 
-export function createPrefs({ onVisualChange, onProfileSelect, onProfileRequest, onThemeChange } = {}) {
+export function createPrefs({ onVisualChange, onProfileSelect, onProfileRequest, onThemeChange, onTuningTab } = {}) {
   const html = document.documentElement;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const tuning = $("tuning");
@@ -313,14 +313,19 @@ export function createPrefs({ onVisualChange, onProfileSelect, onProfileRequest,
 
   // Tuning tabs
   const views = tuning.querySelectorAll("header [aria-controls]");
+  function selectTuningTab(targetId) {
+    tuning.scrollTop = 0;
+    tuning.classList.toggle("panel-wide", targetId === "access-options" || targetId === "services-options");
+    for (const btn of views) {
+      const panelId = btn.getAttribute("aria-controls");
+      const active = panelId === targetId;
+      btn.setAttribute("aria-pressed", String(active));
+      $(panelId).hidden = !active;
+    }
+    onTuningTab?.(targetId);
+  }
   for (const choice of views) {
-    choice.onclick = () => {
-      tuning.scrollTop = 0;
-      for (const btn of views) {
-        btn.setAttribute("aria-pressed", String(choice === btn));
-        $(btn.getAttribute("aria-controls")).hidden = choice !== btn;
-      }
-    };
+    choice.onclick = () => selectTuningTab(choice.getAttribute("aria-controls"));
   }
 
   // Swatches (two-tone brand pairs)
@@ -585,6 +590,10 @@ export function createPrefs({ onVisualChange, onProfileSelect, onProfileRequest,
     previewColor,
     syncNodeFromState,
     syncNodeLabel,
+    openSettingsTab(panelId) {
+      selectTuningTab(panelId);
+      if (!tuning.matches(":popover-open")) tuning.showPopover();
+    },
     isServiceHidden(key) {
       return prefs.hiddenServices.includes(key);
     },

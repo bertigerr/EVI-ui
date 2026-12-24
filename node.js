@@ -37,6 +37,8 @@ function traceRoute(path) {
     clean === "workbenches/create" ||
     clean === "workbenches/mount" ||
     clean === "session/rotate" ||
+    clean === "security" ||
+    clean === "security/reset" ||
     clean === "files/tree" ||
     clean === "files/read" ||
     clean === "files/raw" ||
@@ -79,17 +81,22 @@ export function link(origin, initialToken) {
     }
     if (!response.ok) {
       let detail = "";
+      let parsed = null;
       try {
-        const parsed = await response.json();
+        parsed = await response.json();
         if (parsed && typeof parsed.message === "string") detail = parsed.message;
       } catch { /* Ignore non-JSON error body. */ }
       const message =
         response.status === 401
           ? "Invalid or expired session token."
-          : response.status === 403
+          : response.status === 403 && parsed?.error !== "security_locked"
             ? "This UI origin is not allowed by the node."
             : detail || "Node returned HTTP " + response.status + ".";
-      throw Object.assign(new Error(message), { status: response.status });
+      throw Object.assign(new Error(message), {
+        status: response.status,
+        code: typeof parsed?.error === "string" ? parsed.error : "",
+        relaxations: Array.isArray(parsed?.relaxations) ? parsed.relaxations : undefined,
+      });
     }
     return response;
   }

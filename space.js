@@ -8,6 +8,8 @@ import { renderMarkdown } from "./markdown.js";
 import { link, nodeOrigin } from "./node.js";
 import { createOnboarding, tryLocalBootstrap } from "./onboarding.js";
 import { ACTIVE_SPACE_SURFACE_MANIFEST } from "./surface_manifest.js";
+import { createAccess } from "./access.js";
+import { createServices } from "./services.js";
 import { createPanels } from "./panels.js";
 import { createPrefs } from "./prefs.js";
 import { createWorkspace } from "./workspace.js";
@@ -37,6 +39,11 @@ const prefs = createPrefs({
   },
   onThemeChange(light) {
     onboarding?.syncThemeButton(light);
+  },
+  onTuningTab(panelId) {
+    if (panelId === "access-options" || panelId === "services-options") {
+      loadSecuritySnapshot();
+    }
   },
   onProfileRequest(targetKey, targetProfile) {
     if (!session) {
@@ -216,6 +223,123 @@ const panels = createPanels({
   onError: (s, err) => handleError(s, err),
 });
 
+let securitySnapshot = null;
+let securityLoadInFlight = null;
+let lastSecuritySetAt = 0;
+let lastConfigSyncAt = 0;
+let configSyncTimer = 0;
+
+function setSecuritySnapshot(data) {
+  securitySnapshot = data;
+  lastSecuritySetAt = Date.now();
+  if (session) {
+    session.security = data;
+    if (session.state && data) {
+      session.state = {
+        ...session.state,
+        relaxed_guards_count: Number(data.relaxed_guards_count || 0),
+        high_risk_guards_count: Number(data.high_risk_guards_count || 0),
+        telegram_enabled: Boolean(data.telegram?.enabled),
+        auto_reflect_every_epochs: data.root?.auto_reflect_every_epochs ?? session.state.auto_reflect_every_epochs,
+      };
+      controls();
+    }
+  }
+  access?.render();
+  services?.render();
+}
+
+async function loadSecuritySnapshot({ silent = false } = {}) {
+  const s = session;
+  if (!s?.online) {
+    securitySnapshot = null;
+    access?.render();
+    services?.render();
+    return null;
+  }
+  if (securityLoadInFlight) return securityLoadInFlight;
+  securityLoadInFlight = (async () => {
+    try {
+      const data = await s.api("security");
+      if (session !== s) return null;
+      setSecuritySnapshot(data);
+      return data;
+    } catch (err) {
+      if (!silent) notice(err.message || "Could not load node settings.");
+      access?.render();
+      services?.render();
+      return null;
+    } finally {
+      securityLoadInFlight = null;
+    }
+  })();
+  return securityLoadInFlight;
+}
+
+function scheduleConfigSync({ fromEvent = false } = {}) {
+  if (fromEvent && Date.now() - lastConfigSyncAt < 2000) return;
+  if (configSyncTimer) clearTimeout(configSyncTimer);
+  configSyncTimer = setTimeout(() => {
+    configSyncTimer = 0;
+    lastConfigSyncAt = Date.now();
+    const s = session;
+    if (!s?.online) return;
+    updateRead(s, "state", fresh => {
+      s.state = { ...s.state, ...fresh };
+      controls();
+      panels.renderModels();
+      panels.renderMonitor();
+      renderActivity(s);
+    });
+    updateRead(s, "skills", data => {
+      s.skills = data;
+      panels.renderArtefactsDrawer();
+      panels.renderWorkbenchesDrawer();
+      panels.renderMonitor();
+    });
+    updateRead(s, "workbenches", data => {
+      s.workbenches = Array.isArray(data?.workbenches) ? data.workbenches : [];
+      panels.renderWorkbenchesDrawer();
+      panels.renderMonitor();
+    });
+    updateRead(s, "capabilities", value => {
+      s.capabilities = value || {};
+      controls();
+    });
+  }, 120);
+}
+
+const access = createAccess({
+  getSession: () => session,
+  getSnapshot: () => securitySnapshot,
+  setSnapshot: setSecuritySnapshot,
+  loadSnapshot: loadSecuritySnapshot,
+  onSync: scheduleConfigSync,
+});
+
+const services = createServices({
+  getSession: () => session,
+  getSnapshot: () => securitySnapshot,
+  setSnapshot: setSecuritySnapshot,
+  loadSnapshot: loadSecuritySnapshot,
+  onSync: scheduleConfigSync,
+  onOpenWorkbenches: () => {
+    if ($("tuning").matches(":popover-open")) $("tuning").hidePopover();
+    workspace.openDrawer("Workbenches");
+  },
+});
+
+$("guards-pill").onclick = () => prefs.openSettingsTab("access-options");
+$("open-access-node").onclick = () => {
+  if ($("scope-panel").matches(":popover-open")) $("scope-panel").hidePopover();
+  prefs.openSettingsTab("access-options");
+};
+$("tuning").addEventListener("toggle", e => {
+  if (e.newState === "open" && (!$("access-options").hidden || !$("services-options").hidden)) {
+    loadSecuritySnapshot();
+  }
+});
+
 function updateDomainLabels(now = new Date()) {
   const weekday = now.toLocaleDateString("en-GB", { weekday: "long" });
   const label = session?.state
@@ -297,8 +421,23 @@ function controls() {
   $("session-origin").textContent = s?.origin || "No session";
   $("session-telegram").textContent = !state ? "—" : state.telegram_enabled ? "Enabled" : "Disabled";
   $("leave").textContent = s ? "Disconnect" : "Link node";
+  $("open-access-node").hidden = !online;
   $("open-bug-node").hidden = !online;
   $("rotate-token").hidden = !online;
+  const guardsPill = $("guards-pill");
+  if (guardsPill) {
+    const relaxedCount = Number(state?.relaxed_guards_count || 0);
+    const highCount = Number(state?.high_risk_guards_count || 0);
+    if (!online || !relaxedCount) {
+      guardsPill.hidden = true;
+    } else {
+      guardsPill.hidden = false;
+      guardsPill.className = highCount ? "guards-pill high" : "guards-pill warn";
+      guardsPill.textContent = highCount ? `${highCount} off` : `${relaxedCount} relaxed`;
+      guardsPill.title = "Node protections relaxed — click to review in Settings → Access";
+    }
+    document.body.classList.toggle("no-monitor", !document.querySelector(".monitor button:not([hidden])"));
+  }
   const surfCaps = s?.capabilities?.surfaces || {};
   $("open-terminal-btn").hidden = !online || surfCaps.terminal === "off";
   $("open-browser-btn").hidden = !online || surfCaps.browser === "off";
@@ -1008,17 +1147,14 @@ function onEvent(s, name, data) {
       updateRead(s, "memory", renderMemory);
       break;
     case "config_reloaded":
-      updateRead(s, "skills", value => {
-        s.skills = value;
-        panels.renderArtefactsDrawer();
-        panels.renderWorkbenchesDrawer();
-        panels.renderMonitor();
-      });
-      updateRead(s, "workbenches", value => {
-        s.workbenches = Array.isArray(value?.workbenches) ? value.workbenches : [];
-        panels.renderWorkbenchesDrawer();
-        panels.renderMonitor();
-      });
+      scheduleConfigSync({ fromEvent: true });
+      if (
+        Date.now() - lastSecuritySetAt > 2500 &&
+        $("tuning").matches(":popover-open") &&
+        (!$("access-options").hidden || !$("services-options").hidden)
+      ) {
+        loadSecuritySnapshot({ silent: true });
+      }
       break;
     case "turn_error":
     case "turn_done": {
@@ -1154,6 +1290,13 @@ function reset(reason = "") {
     onboarding?.resetSession();
   }
   session = null;
+  securitySnapshot = null;
+  if (configSyncTimer) {
+    clearTimeout(configSyncTimer);
+    configSyncTimer = 0;
+  }
+  access.clear();
+  services.clear();
   resolvePendingConnect({ ok: false, reason });
   hideRemoteTrust();
   hideSessionConfirm();

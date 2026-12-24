@@ -90,6 +90,7 @@
       <button id="workbenches" popovertarget="workbenches-list"></button>
       <div class="sep"></div>
       <button id="agents" popovertarget="agents-list"></button>
+      <button id="guards-pill" type="button" hidden title="Node protections relaxed — click to review"></button>
     </div>
     <div class="sep model-sep"></div>
     <button id="model" popovertarget="root-panel" title="Model monitor and epoch controls">
@@ -125,6 +126,7 @@
       </div>
     </div>
     <footer class="panel-actions">
+      <button class="action" id="open-access-node" type="button" hidden>Access &amp; guards</button>
       <button class="action" id="open-bug-node" type="button" hidden>Report bug</button>
       <button class="action" id="rotate-token" type="button" hidden>Rotate token</button>
       <button class="action" id="leave" type="button">Link node</button>
@@ -169,6 +171,15 @@
     </details>
     <details id="rotate-details" class="subpanel">
       <summary>Epoch rotation</summary>
+      <label class="setting" for="auto-reflect">Auto-reflection
+        <select id="auto-reflect" disabled>
+          <option value="0">Off (manual /reflect)</option>
+          <option value="1">Every epoch</option>
+          <option value="3">Every 3 epochs</option>
+          <option value="5">Every 5 epochs</option>
+          <option value="10">Every 10 epochs</option>
+        </select>
+      </label>
       <label class="stack" for="rotate-note">Handoff note (optional)<input id="rotate-note" maxlength="240" autocomplete="off" placeholder="Milestone or focus change"></label>
       <div class="inline-actions">
         <button class="action" id="rotate-epoch" type="button" disabled>Rotate epoch</button>
@@ -342,6 +353,8 @@
       <button type="button" aria-controls="display-options" aria-pressed="true">Display</button>
       <button type="button" aria-controls="appearance-options" aria-pressed="false">Appearance</button>
       <button type="button" aria-controls="monitor-options" aria-pressed="false">Monitor</button>
+      <button type="button" aria-controls="services-options" aria-pressed="false">Services</button>
+      <button type="button" aria-controls="access-options" aria-pressed="false">Access</button>
       <button type="button" class="icon" popovertarget="tuning" popovertargetaction="hide" aria-label="Close settings"><svg><use href="#cross"/></svg></button>
     </header>
 
@@ -422,6 +435,9 @@
         <button class="action" type="button" popovertarget="tuning" popovertargetaction="hide">Done</button>
       </footer>
     </section>
+
+    <section id="services-options" aria-label="Services and connectors" hidden></section>
+    <section id="access-options" aria-label="Access and protections" hidden></section>
   </div>
 
   <div id="bug-panel" popover>

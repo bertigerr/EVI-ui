@@ -260,6 +260,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
     const select = $("choose-model");
     const refreshBtn = $("refresh-models");
     const rotateBtn = $("rotate-epoch");
+    const reflectSel = $("auto-reflect");
     const switchRow = $("model-switch-row");
 
     details.replaceChildren();
@@ -272,6 +273,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       select.disabled = true;
       refreshBtn.disabled = true;
       rotateBtn.disabled = true;
+      if (reflectSel) reflectSel.disabled = true;
       switchRow.hidden = true;
       return;
     }
@@ -310,6 +312,14 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
     select.disabled = !switchable;
     refreshBtn.disabled = !s.online;
     rotateBtn.disabled = !s.online;
+    if (reflectSel) {
+      const curRef = Number(state.auto_reflect_every_epochs ?? 3);
+      if (!Array.from(reflectSel.options).some(o => Number(o.value) === curRef)) {
+        reflectSel.add(new Option(`Every ${curRef} epochs`, String(curRef)));
+      }
+      reflectSel.value = String(curRef);
+      reflectSel.disabled = !s.online;
+    }
     switchRow.hidden = true;
 
     if (roster?.catalog_error) {
@@ -326,6 +336,26 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
     const chosen = $("choose-model").value;
     $("model-switch-row").hidden = !s?.online || !chosen || chosen === s.state?.model;
   };
+
+  if ($("auto-reflect")) {
+    $("auto-reflect").onchange = async () => {
+      const s = getSession();
+      if (!s?.online) return;
+      const sel = $("auto-reflect");
+      const n = Number(sel.value);
+      sel.disabled = true;
+      try {
+        await s.api("security", { auto_reflect_every_epochs: n });
+        if (s.state) s.state.auto_reflect_every_epochs = n;
+        notice(n === 0 ? "Auto-reflection disabled." : `Auto-reflection set to every ${n} epoch(s).`);
+      } catch (err) {
+        onError(s, err);
+        renderModels();
+      } finally {
+        sel.disabled = !s.online;
+      }
+    };
+  }
 
   $("refresh-models").onclick = async () => {
     const s = getSession();
@@ -1489,6 +1519,79 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         host.append(syncCard);
 
         renderPendingBrokersBox(host, wbName, wbInfo?.pending_brokers || [], render);
+
+        const approvedBrokers = wbInfo?.approved_brokers || [];
+        if (approvedBrokers.length) {
+          const revCard = el("div", null, "wb-card");
+          revCard.append(
+            el("h4", `Approved broker skills (${approvedBrokers.length})`),
+            el("p", "These skills currently run on the host with network and .creds/ access. Revoke anytime:", "caption")
+          );
+          for (const ref of approvedBrokers) {
+            const slug = ref.includes("/") ? ref.split("/", 2)[1] : ref;
+            const row = el("div", null, "wb-broker-row");
+            const revBtn = el("button", "Revoke", "action");
+            revBtn.type = "button";
+            revBtn.onclick = async () => {
+              const sess = getSession();
+              if (!sess?.online) return;
+              revBtn.disabled = true;
+              try {
+                await sess.api(`workbenches/${encodeURIComponent(wbName)}/revoke-brokers`, { skills: [slug] });
+                notice("Revoked broker skill: " + ref);
+                onRefreshAll();
+                render();
+              } catch (err) {
+                notice(err.message);
+                revBtn.disabled = false;
+              }
+            };
+            row.append(el("span", ref, "mono"), revBtn);
+            revCard.append(row);
+          }
+          host.append(revCard);
+        }
+
+        // Unmount workbench card (inline confirmation; files on disk remain untouched)
+        const unmountCard = el("div", null, "wb-card");
+        const unmountConfirm = el("div", null, "confirm-box");
+        unmountConfirm.hidden = true;
+        const unmountBtn = el("button", "Unmount workbench", "action danger");
+        unmountBtn.type = "button";
+        const uCancel = el("button", "Cancel", "action");
+        uCancel.type = "button";
+        uCancel.onclick = () => { unmountConfirm.hidden = true; };
+        const uOk = el("button", "Confirm unmount", "action danger");
+        uOk.type = "button";
+        uOk.onclick = async () => {
+          const sess = getSession();
+          if (!sess?.online) return;
+          uOk.disabled = true;
+          try {
+            await sess.api(`workbenches/${encodeURIComponent(wbName)}/unmount`, {});
+            notice(`Unmounted workbench: ${wbName}`);
+            selectedWorkbench = "";
+            onRefreshAll();
+            render();
+          } catch (err) {
+            notice(err.message);
+            uOk.disabled = false;
+          }
+        };
+        const uActs = el("div", null, "confirm-actions");
+        uActs.append(uCancel, uOk);
+        unmountConfirm.append(
+          el("p", `Unmount "${wbName}" from this node and revoke its brokers/policies? Local files are NOT deleted.`),
+          uActs
+        );
+        unmountBtn.onclick = () => { unmountConfirm.hidden = false; };
+        unmountCard.append(
+          el("h4", "Workbench access"),
+          el("p", "Detach this workbench from the node and clear its broker permissions.", "caption"),
+          unmountBtn,
+          unmountConfirm
+        );
+        host.append(unmountCard);
 
         // Share tool to a different Git-backed Team workbench (never overwrite source in-place)
         const gitTargets = (s?.workbenches || []).filter(w => w.is_git && w.id !== wbName);
