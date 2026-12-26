@@ -247,6 +247,7 @@ function setSecuritySnapshot(data) {
   }
   access?.render();
   services?.render();
+  panels?.renderMonitor();
 }
 
 async function loadSecuritySnapshot({ silent = false } = {}) {

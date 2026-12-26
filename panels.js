@@ -87,20 +87,60 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       }
     }
 
-    // 3. Agents (harnesses + live workers)
+    // 3. Agents (EVI-agent host native CLIs + optional custom Core workers + active sorties)
     const agents = [];
+    const ncli = s?.security?.agent?.native_cli;
+    if (ncli && typeof ncli === "object") {
+      if (ncli.config_error) {
+        agents.push({
+          key: "agents:native_cli",
+          name: "Native CLIs",
+          state: 3,
+          meta: "Config error",
+        });
+      } else if (ncli.enabled && Array.isArray(ncli.profiles) && ncli.profiles.length) {
+        for (const p of ncli.profiles) {
+          const st = !s?.online ? 2 : p.runnable ? 0 : p.enabled ? 1 : 2;
+          const meta = p.runnable
+            ? (p.access === "edit" ? "Edit" : "Read-only")
+            : p.enabled
+              ? (!p.installed ? "Not installed" : "Target blocked")
+              : "Disabled";
+          agents.push({ key: "agents:native:" + p.name, name: p.name, state: st, meta });
+        }
+      } else {
+        agents.push({
+          key: "agents:native_cli",
+          name: "Native CLIs",
+          state: 2,
+          meta: !s?.online ? "Offline" : "Disabled",
+        });
+      }
+      const runningNative = Array.isArray(ncli.jobs)
+        ? ncli.jobs.filter(j => j.state === "RUNNING").length
+        : 0;
+      if (runningNative) {
+        agents.unshift({
+          key: "agents:native_jobs",
+          name: "Native CLI jobs",
+          state: 0,
+          meta: `${runningNative} running`,
+        });
+      }
+    }
     if (models?.harnesses?.length) {
       for (const h of models.harnesses) {
         const st = !s?.online ? 2 : h.enabled && h.installed ? 0 : h.enabled ? 1 : 2;
         const meta = h.enabled ? (h.installed ? "Ready" : "Not installed") : "Disabled";
-        agents.push({ key: "agents:" + h.name, name: h.name, state: st, meta });
+        agents.push({ key: "agents:worker:" + h.name, name: h.name, state: st, meta });
       }
-    } else {
+    }
+    if (!agents.length) {
       agents.push({
-        key: "agents:Harnesses",
-        name: "Worker harnesses",
+        key: "agents:workers",
+        name: "Isolated workers",
         state: 2,
-        meta: state ? "Loading…" : "Offline",
+        meta: !s?.online ? "Offline" : models ? "None configured" : "Loading…",
       });
     }
     if (tasks?.workers?.length) {
