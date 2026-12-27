@@ -266,12 +266,13 @@ async function loadSecuritySnapshot({ silent = false } = {}) {
       setSecuritySnapshot(data);
       return data;
     } catch (err) {
+      if (session !== s) return null;
       if (!silent) notice(err.message || "Could not load node settings.");
       access?.render();
       services?.render();
       return null;
     } finally {
-      securityLoadInFlight = null;
+      if (session === s) securityLoadInFlight = null;
     }
   })();
   return securityLoadInFlight;
@@ -1291,6 +1292,7 @@ function reset(reason = "") {
     onboarding?.resetSession();
   }
   session = null;
+  securityLoadInFlight = null;
   securitySnapshot = null;
   if (configSyncTimer) {
     clearTimeout(configSyncTimer);
