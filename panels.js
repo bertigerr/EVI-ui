@@ -235,6 +235,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
               onError(s, err);
             } finally {
               checkBtn.disabled = false;
+              checkBtn.textContent = "Check connectors";
             }
           };
           foot.append(checkBtn);

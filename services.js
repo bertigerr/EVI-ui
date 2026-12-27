@@ -77,7 +77,7 @@ const SERVICE_CATALOG = [
             id: "cloud",
             label: "Cloud",
             provider: "confluence_cloud",
-            urlPlaceholder: "https://your-site.atlassian.net/wiki",
+            urlPlaceholder: "https://your-site.atlassian.net",
             authTypes: ["basic"],
             userLabel: "Atlassian email",
             passLabel: "API token",
@@ -175,7 +175,7 @@ const SERVICE_CATALOG = [
         name: "Gmail",
         domain: "mail",
         providers: ["gmail"],
-        defaultUrl: "https://gmail.googleapis.com/gmail/v1",
+        defaultUrl: "https://gmail.googleapis.com",
         authTypes: ["bearer"],
         tokenLabel: "OAuth access token",
         tokenPlaceholder: "Bearer token",
@@ -271,6 +271,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
   const host = $("services-options");
   let activeForm = null; // { kind: "telegram" | "connect" | "edit" | "add_pick", ... }
   let pendingConfirm = null; // { key, title, detail, actionLabel, danger, onConfirm }
+  const pingResults = new Map(); // `${wbId}:${accId}` -> { ok, label }
   let statusMsg = "";
   let statusKind = "";
   let busy = false;
@@ -342,6 +343,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     render();
     try {
       const res = await s.api(`workbenches/${encodeURIComponent(wbId)}/workstation/account`, body);
+      pingResults.delete(`${wbId}:${body.account}`);
       if (res?.security) setSnapshot(res.security);
       else await loadSnapshot({ silent: true });
       activeForm = null;
@@ -364,6 +366,47 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       }
       setStatus(err.message || "Service update failed.", "err");
       notice(err.message || "Service update failed.");
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  async function testAccount(wbId, acc) {
+    const s = getSession();
+    if (!s?.online) return;
+    const key = `${wbId}:${acc.id}`;
+    busy = true;
+    setStatus(`Testing ${acc.label || acc.id}…`, "");
+    render();
+    try {
+      const res = await s.api("skills/run", {
+        workbench: wbId,
+        skill: "workstation",
+        args: ["ping", "--account", acc.id],
+        timeout_sec: 15,
+      });
+      let env = res?.json?.schema === "evi.workstation.v1" ? res.json : null;
+      if (!env && typeof res?.output === "string") {
+        try {
+          const parsed = JSON.parse(res.output);
+          if (parsed?.schema === "evi.workstation.v1") env = parsed;
+        } catch {
+          // ignore non-JSON fallback
+        }
+      }
+      const item = Array.isArray(env?.items) ? env.items[0] : null;
+      const ok = Boolean(item ? item.extra?.ok !== false && env?.ok !== false : res?.ok);
+      const sub = item?.subtitle || (ok ? "OK" : String(env?.error || res?.output || "Ping failed").slice(0, 140));
+      const detail = !ok && item?.snippet ? `${sub}: ${String(item.snippet).slice(0, 140)}` : sub;
+      pingResults.set(key, { ok, label: sub });
+      setStatus(`${acc.label || acc.id}: ${detail}`, ok ? "ok" : "err");
+      notice(ok ? `${acc.label || acc.id}: ${sub}` : `${acc.label || acc.id} test failed.`);
+    } catch (err) {
+      const msg = err.message || "Connection test failed.";
+      pingResults.set(key, { ok: false, label: "test failed" });
+      setStatus(`${acc.label || acc.id}: ${msg}`, "err");
+      notice(msg);
     } finally {
       busy = false;
       render();
@@ -460,6 +503,13 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     caIn.placeholder = "/etc/ssl/certs/corp-ca.pem (optional)";
     caIn.value = existingAccount?.ca_bundle || "";
 
+    const domainAccounts = (wb.workstation_accounts || []).filter(a => a.domain === spec.domain);
+    const defaultChk = el("input");
+    defaultChk.type = "checkbox";
+    defaultChk.checked = existingAccount ? Boolean(existingAccount.default) : domainAccounts.length === 0;
+    const defaultLbl = el("label", null, "access-inline-check");
+    defaultLbl.append(defaultChk, `Default ${spec.domain} account`);
+
     const authSel = el("select");
     const credInputs = {};
     const credBox = el("div", null, "access-subfields");
@@ -551,6 +601,9 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       }
 
       fieldsSlot.append(field("Label (optional)", labelIn));
+      if (isEdit || domainAccounts.length > 0) {
+        fieldsSlot.append(defaultLbl);
+      }
     }
 
     authSel.onchange = rebuildCredFields;
@@ -591,7 +644,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
         askInlineConfirm(
           `del:${existingAccount.id}`,
           `Disconnect "${existingAccount.label || existingAccount.id}"?`,
-          "Removes this account from workstation.toml.",
+          "Removes this account from workstation.toml and deletes its unused credential file.",
           "Disconnect",
           () => callAccount(wb.id, { action: "delete", account: existingAccount.id }, `Disconnected ${existingAccount.label || existingAccount.id}.`)
         );
@@ -653,6 +706,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
         ca_bundle: caIn.value.trim(),
         mode: existingAccount?.mode || "read_only",
         enabled: existingAccount ? existingAccount.enabled !== false : true,
+        default: Boolean(defaultChk.checked),
         auto_enable_skill: !isEdit,
       };
       if (cred) body.credential = cred;
@@ -849,6 +903,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
           ca_bundle: caIn.value.trim(),
           mode: "read_only",
           enabled: true,
+          default: !(wb.workstation_accounts || []).some(a => a.domain === grp.id),
           auto_enable_skill: true,
           credential: cred,
         },
@@ -893,14 +948,25 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     const left = el("div", null, "svc-left");
     const dot = el("i", null, "led");
     const isOn = acc.enabled !== false;
-    dot.dataset.state = !isOn ? "2" : acc.credential_issue ? "3" : acc.has_credential ? "0" : "1";
+    const ping = pingResults.get(`${wb.id}:${acc.id}`);
+    dot.dataset.state = !isOn
+      ? "2"
+      : acc.credential_issue
+        ? "3"
+        : ping
+          ? (ping.ok ? "0" : "3")
+          : acc.has_credential ? "0" : "1";
 
     const txt = el("div", null, "svc-txt");
     txt.append(el("span", acc.label || spec.name, "svc-name"));
     const subParts = [];
     if (acc.base_url) subParts.push(shortHost(acc.base_url));
+    if (acc.default && (wb.workstation_accounts || []).filter(a => a.domain === acc.domain).length > 1) {
+      subParts.push("default");
+    }
     if (!acc.has_credential) subParts.push("no token");
     else if (acc.credential_issue) subParts.push(acc.credential_issue);
+    else if (ping?.label) subParts.push(ping.label);
     if (subParts.length) txt.append(el("span", subParts.join(" · "), "svc-sub"));
     left.append(dot, txt);
 
@@ -943,6 +1009,12 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       }
     };
 
+    const testBtn = el("button", "Test", "action svc-edit");
+    testBtn.type = "button";
+    testBtn.disabled = busy || !isOn || !acc.has_credential;
+    testBtn.title = "Run live read-only ping against this service";
+    testBtn.onclick = () => testAccount(wb.id, acc);
+
     const editBtn = el("button", "Edit", "action svc-edit");
     editBtn.type = "button";
     editBtn.onclick = () => {
@@ -960,7 +1032,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       );
     });
 
-    right.append(modeSel, editBtn, toggle);
+    right.append(modeSel, testBtn, editBtn, toggle);
     row.append(left, right);
     wrap.append(row);
 
@@ -1137,6 +1209,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     clear() {
       activeForm = null;
       pendingConfirm = null;
+      pingResults.clear();
       statusMsg = "";
       statusKind = "";
       render();
