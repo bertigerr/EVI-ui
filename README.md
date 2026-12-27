@@ -43,7 +43,7 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
     cooperative cancellation (`POST /api/v1/chat/cancel`).
   - **Missions:** live `task_cards` from `GET /api/v1/tasks` with full detail tabs and Chat handoff.
   - **Memory:** `Global state`, `User profile`, `Identity (SOUL)`, local FTS5 search
-    (`GET /api/v1/memory?query=`), and interactive **Pilot Log** (`GET/POST /api/v1/pilot-log`).
+    (`GET /api/v1/memory?query=`), and interactive **Pilot Log** (`GET/POST /api/v1/pilot-log`). Filter by exact scope and kind with the search field empty for newest-first results. Text searches rank by relevance. Use **Load more** for earlier entries on nodes that support pagination.
 - **Model Monitor & Epoch Controls:** live model catalog (`GET /api/v1/models`), Custom API
   gateway probe (`POST /api/v1/models/probe`), confirmed hot model switch & epoch rotation
   (`POST /api/v1/models/select`), manual epoch rotation (`POST /api/v1/rotate`), and ephemeral

@@ -1755,12 +1755,18 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       const qInput = el("input");
       qInput.type = "search";
       qInput.placeholder = "Search Pilot Log…";
+      qInput.setAttribute("aria-label", "Search Pilot Log by relevance");
+      const scopeFilter = el("input");
+      scopeFilter.placeholder = "Exact scope";
+      scopeFilter.maxLength = 64;
+      scopeFilter.setAttribute("aria-label", "Filter by exact scope");
       const kindFilter = el("select");
+      kindFilter.setAttribute("aria-label", "Filter by entry kind");
       kindFilter.add(new Option("All kinds", ""));
       for (const k of VALID_LOG_KINDS) kindFilter.add(new Option(k, k));
       const searchBtn = el("button", "Search", "action");
       searchBtn.type = "submit";
-      toolbar.append(qInput, kindFilter, searchBtn);
+      toolbar.append(qInput, scopeFilter, kindFilter, searchBtn);
 
       // Composer
       const compose = el("form", null, "pilot-compose");
@@ -1773,7 +1779,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       titleIn.maxLength = 120;
       const scopeIn = el("input");
       scopeIn.placeholder = "Scope (default: personal)";
-      scopeIn.maxLength = 40;
+      scopeIn.maxLength = 64;
       row1.append(kindSel, titleIn, scopeIn);
 
       const tagsIn = el("input");
@@ -1789,23 +1795,38 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       compose.append(row1, tagsIn, bodyIn, submitRow, formStatus);
 
       const listHost = el("div");
+      const paging = el("div", null, "inline-actions");
+      const more = el("button", "Load more", "action");
+      more.type = "button";
+      more.hidden = true;
+      const progress = el("span", "", "caption");
+      progress.setAttribute("role", "status");
+      paging.append(more, progress);
+      const shown = new Set();
+      let requestId = 0;
+      let nextOffset = null;
+      let filters;
 
-      async function loadEntries() {
-        const sess = getSession();
-        if (!sess?.online) return;
-        listHost.replaceChildren(caption("Loading entries…"));
-        try {
-          const qs = new URLSearchParams({ limit: "30" });
-          if (qInput.value.trim()) qs.set("query", qInput.value.trim());
-          if (kindFilter.value) qs.set("kind", kindFilter.value);
-          const data = await sess.api("pilot-log?" + qs.toString());
+      async function loadEntries(append = false) {
+        if (s !== getSession() || !s.online) return;
+        const id = ++requestId;
+        if (!append) {
+          filters = { query: qInput.value.trim(), scope: scopeFilter.value.trim(), kind: kindFilter.value };
+          nextOffset = null;
+          shown.clear();
           listHost.replaceChildren();
-          const entries = data.entries || [];
-          if (!entries.length) {
-            listHost.append(caption("No Pilot Log entries found."));
-            return;
-          }
-          for (const entry of entries) {
+        }
+        const offset = nextOffset ?? 0;
+        more.hidden = !append;
+        more.disabled = true;
+        progress.textContent = "Loading entries…";
+        try {
+          const qs = new URLSearchParams({ ...filters, limit: "30", offset: String(offset) });
+          const data = await s.api("pilot-log?" + qs.toString());
+          if (id !== requestId || s !== getSession()) return;
+          for (const entry of data.entries || []) {
+            if (shown.has(entry.id)) continue;
+            shown.add(entry.id);
             const art = el("article", null, "pilot-entry");
             art.append(el("h4", entry.title || entry.id));
             const meta = el("div", null, "reader-meta");
@@ -1818,22 +1839,32 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
             art.append(meta, el("p", entry.body || ""));
             listHost.append(art);
           }
+          nextOffset = data.has_more && Number.isSafeInteger(data.next_offset) && data.next_offset > offset
+            ? data.next_offset : null;
+          more.hidden = nextOffset === null;
+          progress.textContent = shown.size
+            ? `${shown.size} ${shown.size === 1 ? "entry" : "entries"} shown · ${filters.query ? "By relevance" : "Newest first"}`
+            : "No Pilot Log entries found.";
         } catch (err) {
-          listHost.replaceChildren(el("p", err.message, "status-note err"));
-          onError(sess, err);
+          if (id !== requestId || s !== getSession()) return;
+          progress.textContent = err.message || "Could not load journal entries.";
+          onError(s, err);
+        } finally {
+          if (id === requestId) more.disabled = false;
         }
       }
 
+      more.onclick = () => loadEntries(true);
       toolbar.onsubmit = e => {
         e.preventDefault();
         loadEntries();
       };
-      kindFilter.onchange = loadEntries;
+      kindFilter.onchange = () => loadEntries();
 
       compose.onsubmit = async e => {
         e.preventDefault();
         const sess = getSession();
-        if (!sess?.online) return;
+        if (sess !== s || !sess.online || saveBtn.disabled) return;
         const title = titleIn.value.trim();
         const body = bodyIn.value.trim();
         if (!title || !body) return;
@@ -1852,6 +1883,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
             scope: scopeIn.value.trim() || "personal",
             tags,
           });
+          if (sess !== getSession()) return;
           titleIn.value = "";
           bodyIn.value = "";
           tagsIn.value = "";
@@ -1860,6 +1892,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
           notice("Pilot Log entry saved.");
           loadEntries();
         } catch (err) {
+          if (sess !== getSession()) return;
           formStatus.className = "status-note err";
           formStatus.textContent = err.message;
           onError(sess, err);
@@ -1868,14 +1901,16 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         }
       };
 
-      host.append(toolbar, compose, listHost);
+      host.append(toolbar, compose, listHost, paging);
       loadEntries();
     });
   }
 
   $("open-pilot-log").onclick = openPilotLogTab;
 
+  let memoryRequest = 0;
   $("memory-search-form").onsubmit = async e => {
+    const id = ++memoryRequest;
     e.preventDefault();
     const s = getSession();
     const query = $("memory-query").value.trim();
@@ -1888,6 +1923,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
     out.replaceChildren(caption("Searching memory…"));
     try {
       const data = await s.api("memory?query=" + encodeURIComponent(query) + "&workbench=global");
+      if (s !== getSession() || id !== memoryRequest) return;
       out.replaceChildren();
       const hits = Array.isArray(data.results) ? data.results : [];
       out.append(el("div", `Search hits (${hits.length})`, "section-subhead"));
@@ -1909,6 +1945,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         );
       }
     } catch (err) {
+      if (s !== getSession() || id !== memoryRequest) return;
       out.replaceChildren(el("p", err.message, "status-note err"));
     }
   };
