@@ -1755,12 +1755,18 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       const qInput = el("input");
       qInput.type = "search";
       qInput.placeholder = "Search Pilot Log…";
+      qInput.setAttribute("aria-label", "Search Pilot Log by relevance");
+      const scopeFilter = el("input");
+      scopeFilter.placeholder = "Exact scope";
+      scopeFilter.maxLength = 64;
+      scopeFilter.setAttribute("aria-label", "Filter by exact scope");
       const kindFilter = el("select");
+      kindFilter.setAttribute("aria-label", "Filter by entry kind");
       kindFilter.add(new Option("All kinds", ""));
       for (const k of VALID_LOG_KINDS) kindFilter.add(new Option(k, k));
       const searchBtn = el("button", "Search", "action");
       searchBtn.type = "submit";
-      toolbar.append(qInput, kindFilter, searchBtn);
+      toolbar.append(qInput, scopeFilter, kindFilter, searchBtn);
 
       // Composer
       const compose = el("form", null, "pilot-compose");
@@ -1773,7 +1779,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
       titleIn.maxLength = 120;
       const scopeIn = el("input");
       scopeIn.placeholder = "Scope (default: personal)";
-      scopeIn.maxLength = 40;
+      scopeIn.maxLength = 64;
       row1.append(kindSel, titleIn, scopeIn);
 
       const tagsIn = el("input");
@@ -1805,7 +1811,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         if (s !== getSession() || !s.online) return;
         const id = ++requestId;
         if (!append) {
-          filters = { query: qInput.value.trim(), kind: kindFilter.value };
+          filters = { query: qInput.value.trim(), scope: scopeFilter.value.trim(), kind: kindFilter.value };
           nextOffset = null;
           shown.clear();
           listHost.replaceChildren();
@@ -1837,7 +1843,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
             ? data.next_offset : null;
           more.hidden = nextOffset === null;
           progress.textContent = shown.size
-            ? `${shown.size} ${shown.size === 1 ? "entry" : "entries"} shown`
+            ? `${shown.size} ${shown.size === 1 ? "entry" : "entries"} shown · ${filters.query ? "By relevance" : "Newest first"}`
             : "No Pilot Log entries found.";
         } catch (err) {
           if (id !== requestId || s !== getSession()) return;
