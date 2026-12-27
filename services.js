@@ -306,6 +306,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     cCancel.onclick = () => clearInlineConfirm();
     const cOk = el("button", pendingConfirm.actionLabel, pendingConfirm.danger ? "action danger" : "action accent");
     cOk.type = "button";
+    cOk.disabled = busy;
     cOk.onclick = () => pendingConfirm.onConfirm();
     acts.append(cCancel, cOk);
     box.append(acts);
@@ -314,12 +315,13 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
 
   async function saveTelegram(payload, okText) {
     const s = getSession();
-    if (!s?.online) return;
+    if (!s?.online || busy) return;
     busy = true;
     setStatus("Saving Telegram…", "");
     render();
     try {
       const updated = await s.api("security", { telegram: payload });
+      if (s !== getSession()) return;
       setSnapshot(updated);
       activeForm = null;
       pendingConfirm = null;
@@ -327,34 +329,43 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       notice(okText);
       onSync();
     } catch (err) {
+      if (s !== getSession()) return;
       setStatus(err.message || "Could not update Telegram.", "err");
       notice(err.message || "Telegram update failed.");
     } finally {
-      busy = false;
-      render();
+      if (s === getSession()) {
+        busy = false;
+        render();
+      }
     }
   }
 
   async function callAccount(wbId, body, okText, confirmKey = "") {
     const s = getSession();
-    if (!s?.online) return;
+    if (!s?.online || busy) return;
     busy = true;
     setStatus("Saving…", "");
     render();
     try {
       const res = await s.api(`workbenches/${encodeURIComponent(wbId)}/workstation/account`, body);
+      if (s !== getSession()) return;
       pingResults.delete(`${wbId}:${body.account}`);
       if (res?.security) setSnapshot(res.security);
-      else await loadSnapshot({ silent: true });
+      else {
+        await loadSnapshot({ silent: true });
+        if (s !== getSession()) return;
+      }
       activeForm = null;
       pendingConfirm = null;
       setStatus(okText, "ok");
       notice(okText);
       onSync();
     } catch (err) {
+      if (s !== getSession()) return;
       if (err.code === "confirmation_required" && !body.confirm_relax) {
         const list = Array.isArray(err.relaxations) ? err.relaxations.join("; ") : err.message;
         busy = false;
+        setStatus("");
         askInlineConfirm(
           confirmKey || `acc:${body.account}`,
           "Confirm access change",
@@ -367,14 +378,16 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       setStatus(err.message || "Service update failed.", "err");
       notice(err.message || "Service update failed.");
     } finally {
-      busy = false;
-      render();
+      if (s === getSession()) {
+        busy = false;
+        render();
+      }
     }
   }
 
   async function testAccount(wbId, acc) {
     const s = getSession();
-    if (!s?.online) return;
+    if (!s?.online || busy) return;
     const key = `${wbId}:${acc.id}`;
     busy = true;
     setStatus(`Testing ${acc.label || acc.id}…`, "");
@@ -386,6 +399,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
         args: ["ping", "--account", acc.id],
         timeout_sec: 15,
       });
+      if (s !== getSession()) return;
       let env = res?.json?.schema === "evi.workstation.v1" ? res.json : null;
       if (!env && typeof res?.output === "string") {
         try {
@@ -396,20 +410,23 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
         }
       }
       const item = Array.isArray(env?.items) ? env.items[0] : null;
-      const ok = Boolean(item ? item.extra?.ok !== false && env?.ok !== false : res?.ok);
+      const ok = res?.ok !== false && env?.ok === true && item?.extra?.ok === true;
       const sub = item?.subtitle || (ok ? "OK" : String(env?.error || res?.output || "Ping failed").slice(0, 140));
       const detail = !ok && item?.snippet ? `${sub}: ${String(item.snippet).slice(0, 140)}` : sub;
       pingResults.set(key, { ok, label: sub });
       setStatus(`${acc.label || acc.id}: ${detail}`, ok ? "ok" : "err");
       notice(ok ? `${acc.label || acc.id}: ${sub}` : `${acc.label || acc.id} test failed.`);
     } catch (err) {
+      if (s !== getSession()) return;
       const msg = err.message || "Connection test failed.";
       pingResults.set(key, { ok: false, label: "test failed" });
       setStatus(`${acc.label || acc.id}: ${msg}`, "err");
       notice(msg);
     } finally {
-      busy = false;
-      render();
+      if (s === getSession()) {
+        busy = false;
+        render();
+      }
     }
   }
 
@@ -1063,6 +1080,10 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       host.append(el("p", statusMsg, "status-note" + (statusKind ? " " + statusKind : "")));
     }
 
+    if (pendingConfirm?.key.startsWith("acc:")) {
+      host.append(renderConfirmFor(pendingConfirm.key));
+    }
+
     const wb = findWorkstationWb(snap);
     const accounts = wb?.workstation_accounts || [];
     const tg = snap.telegram || {};
@@ -1207,6 +1228,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
   return {
     render,
     clear() {
+      busy = false;
       activeForm = null;
       pendingConfirm = null;
       pingResults.clear();
