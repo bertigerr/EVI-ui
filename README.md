@@ -27,6 +27,11 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
 
 ## Working in Active Space
 
+- **Connect services** in the top bar (also **Settings → Services**): choose **Connect Confluence**,
+  **Connect Jira**, **Connect Rocket.Chat** or another service. For Atlassian Cloud, use your site URL,
+  email and API token. For Rocket.Chat, use your server URL, user ID and personal access token.
+  Enter secrets in the form, never in chat. Save the account, then select **Test connection** for a
+  read-only check. Saving alone does not verify access. New accounts start in **Read** mode.
 - **Instrument Panel:** visual node profiles (`Personal` / `Work` label, saved URL, custom
   accent swatches — never tokens), device date/time, dark/light theme, live **Resources Monitor**
   (`Messengers`, `Workbenches`, `Agents`, plus a compact **Guards** pill when protections are

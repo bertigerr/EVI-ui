@@ -41,6 +41,7 @@ const prefs = createPrefs({
     onboarding?.syncThemeButton(light);
   },
   onTuningTab(panelId) {
+    if (panelId !== "services-options") services.dismiss();
     if (panelId === "access-options" || panelId === "services-options") {
       loadSecuritySnapshot();
     }
@@ -331,12 +332,17 @@ const services = createServices({
   },
 });
 
+$("connect-services").onclick = () => {
+  prefs.openSettingsTab("services-options");
+  $("tuning").querySelector('[aria-controls="services-options"]').focus();
+};
 $("guards-pill").onclick = () => prefs.openSettingsTab("access-options");
 $("open-access-node").onclick = () => {
   if ($("scope-panel").matches(":popover-open")) $("scope-panel").hidePopover();
   prefs.openSettingsTab("access-options");
 };
 $("tuning").addEventListener("toggle", e => {
+  if (e.newState === "closed") services.dismiss();
   if (e.newState === "open" && (!$("access-options").hidden || !$("services-options").hidden)) {
     loadSecuritySnapshot();
   }

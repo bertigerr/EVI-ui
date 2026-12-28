@@ -100,7 +100,7 @@ h2 { color: var(--soft) }
 .monitor .sep { display: none }
 .monitor button:not([hidden]) ~ .sep:has(+ button:not([hidden])) { display: block }
 .no-monitor .monitor { visibility: hidden }
-.monitor .caps { color: var(--dim); font-size: .705rem; margin-right: .81rem }
+.monitor #connect-services { color: var(--accent); white-space: nowrap; flex: none; gap: .28rem }
 .top button[popovertarget]:not(.icon) { align-self: stretch }
 .monitor button { gap: .55rem; padding: .48rem .94rem; color: var(--soft); font-size: .9rem }
 .monitor button:hover, .top button.open { background: var(--hover); color: var(--ink) }
@@ -677,7 +677,7 @@ body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
 #tuning { overflow-y: auto; width: min(23.5rem, 96vw); max-height: calc(100dvh - var(--top) - 1.5rem); top: calc(var(--top) + 5px); right: min(.72rem, 2vw) }
 #tuning.panel-wide { width: min(35rem, 95vw) }
 #tuning button { font-size: .84rem }
-#tuning header { justify-content: flex-start; border-bottom: 1px solid var(--cut); margin-top: -.46rem; gap: .78rem }
+#tuning header { justify-content: flex-start; flex-wrap: wrap; border-bottom: 1px solid var(--cut); margin-top: -.46rem; gap: 0 .78rem }
 #tuning header button[aria-controls] { padding: .72rem .04rem; border-bottom: 2px solid transparent; color: var(--dim); font-weight: 550 }
 #tuning header button[aria-pressed="true"] { border-color: var(--accent); color: var(--ink) }
 #tuning header .icon { margin-left: auto }
@@ -784,22 +784,36 @@ body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
 .switch.is-on .switch-thumb { transform: translateX(.96rem); background: var(--accent) }
 
 /* Services catalog */
-.svc-group-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem }
-.svc-plus { padding: .08rem .46rem; font-weight: 600; line-height: 1.25 }
+#services-options h3 { font-size: 1.05rem; font-weight: 580; line-height: 1.4 }
+#services-options .access-field { align-items: stretch; margin: 0; gap: .3rem; font-size: .86rem }
+#services-options .access-subfields { gap: .8rem }
+#services-options .caption { padding: 0; color: var(--soft); line-height: 1.5 }
+#services-options .seg button { padding: .48rem .7rem }
+#services-options .access-field input { font-size: 1rem; padding: .52rem }
+.svc-catalog { display: flex; flex-direction: column }
+#tuning .svc-choice {
+  display: grid; grid-template-columns: 1fr auto; text-align: left; gap: .12rem .5rem;
+  padding: .68rem .25rem; border-top: 1px solid var(--hair); font-size: .93rem; font-weight: 530;
+}
+.svc-choice::after {
+  content: ""; grid-column: 2; grid-row: 1 / span 2; margin-right: .45rem;
+  width: .44rem; height: .44rem; transform: rotate(45deg);
+  border: solid var(--accent); border-width: 1.5px 1.5px 0 0;
+}
+.svc-choice .svc-sub { grid-column: 1; font-weight: 400; font-size: .8rem; color: var(--soft) }
+.svc-options summary { cursor: pointer; color: var(--soft); font-size: .86rem; padding: .45rem 0 }
+.svc-options[open] > :not(summary) { margin-top: .5rem }
 .svc-entry { border-top: 1px solid var(--hair); padding-top: .45rem; display: flex; flex-direction: column; gap: .38rem }
 .svc-entry:first-of-type { border-top: 0; padding-top: 0 }
-.svc-row { display: flex; align-items: center; justify-content: space-between; gap: .55rem }
+.svc-row { display: flex; align-items: center; justify-content: space-between; gap: .55rem; flex-wrap: wrap }
 .svc-left { display: flex; align-items: center; gap: .48rem; min-width: 0 }
 .svc-txt { display: flex; flex-direction: column; min-width: 0 }
 .svc-name { font-size: .84rem; font-weight: 530; color: var(--ink); overflow: hidden; text-overflow: ellipsis }
 .svc-sub { font-size: .73rem; color: var(--dim); overflow: hidden; text-overflow: ellipsis }
-.svc-right { display: flex; align-items: center; gap: .38rem; flex: none }
+.svc-right { display: flex; align-items: center; gap: .38rem; flex-wrap: wrap }
 #tuning .svc-mode { width: auto; min-width: 4.6rem; max-width: none; padding: .2rem .34rem; font-size: .76rem }
 .svc-edit { padding: .2rem .46rem; font-size: .76rem }
-.svc-form {
-  border: 1px solid var(--cut); padding: .6rem .7rem; background: var(--dock);
-  display: flex; flex-direction: column; gap: .42rem;
-}
+.svc-form { display: flex; flex-direction: column; gap: .9rem }
 .svc-deploy-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem }
 .svc-deploy-lbl { font-size: .78rem; color: var(--soft) }
 .svc-pick-list { display: flex; flex-wrap: wrap; gap: .4rem }
@@ -905,7 +919,6 @@ body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
 /* Container-driven reflow */
 @container desk (max-width: 84rem) {
   .monitor button { padding-inline: .6rem }
-  .monitor .caps { margin-right: .34rem }
   body { --gutter: 1rem }
   .top { --bar-gap: .6rem }
 }
@@ -914,13 +927,12 @@ body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
   .drawer { position: fixed; width: min(22rem, 78vw); right: var(--edge); top: calc(var(--top) + var(--head)); bottom: 0; z-index: 3; box-shadow: -10px 0 28px var(--shadow) }
   body.field .drawer { background: var(--dock) }
   body.glass .drawer { background-color: var(--glass-back); backdrop-filter: blur(.75rem) }
-  .monitor .caps { display: none }
   .monitor button { padding: .43rem; gap: .42rem }
   #model { padding-inline: .4rem; min-width: 0 }
 }
 @container desk (width > 72rem) {
   .top { display: grid; grid-template-columns: var(--dock-width) 1px minmax(0, 1fr) var(--model-columns); grid-template-rows: 100%; gap: 0; padding: 0 }
-  .monitor { padding-inline: var(--bar-gap) }
+  .monitor { padding-inline: var(--bar-gap); overflow-x: auto; scrollbar-width: none }
   .monitor-sep { margin-left: -1px }
 }
 @container desk (max-width: 72rem) {
@@ -931,7 +943,6 @@ body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
   .top { --bar-gap: .45rem; display: grid; grid-template-columns: 1fr auto auto auto auto; grid-template-rows: 3.58rem 1fr; row-gap: 0; padding: 0 .75rem }
   .monitor-sep { display: none }
   .monitor { grid-row: 2; grid-column: 1 / -1; border-top: 1px solid var(--hair); gap: .55rem; min-width: 0; overflow: auto; scrollbar-width: none }
-  .monitor .caps { display: block }
   #model { justify-self: end }
 }
 @container desk (width > 42.2rem) {
@@ -996,7 +1007,7 @@ body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
   #scope-name { letter-spacing: .04em; font-size: .73rem }
   .top { padding: 0 .44rem; column-gap: .22rem }
   .monitor { justify-content: space-between; gap: .12rem }
-  .monitor .caps, .model-top .caps { display: none }
+  .model-top .caps { display: none }
   .monitor button { font-size: .81rem; padding: .38rem }
   .model-top strong { font-size: .77rem }
   .telemetry { font-size: .63rem; gap: .23rem; padding: 0 }
