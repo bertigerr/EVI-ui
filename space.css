@@ -234,6 +234,11 @@ main {
 .slot .space { padding: .58rem var(--gutter) 1rem }
 .slot .space > h3, .slot .domain, .slot #scope-foot { display: none }
 .slot #chat { overflow: hidden; gap: .56rem }
+#tools-changed {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
+  padding: .6rem 0; border-top: 1px solid var(--cut); font-size: .88rem; color: var(--soft);
+}
+#tools-changed span { flex: 1 1 14rem }
 
 /* Chat thread, message bubbles, CoT & Markdown */
 .thread { min-height: 0; overflow: auto; scrollbar-gutter: stable; flex: 1; padding-right: .25rem }
@@ -591,6 +596,8 @@ pre { font: .88rem/1.68 var(--mono); margin-top: 1.25rem; white-space: pre-wrap;
 .ws-card-title { font-size: .98rem; font-weight: 550; color: var(--ink) }
 .ws-card-badges { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem }
 .ws-card-snippet { font-size: .88rem; color: var(--soft); margin-top: .55rem; white-space: pre-wrap; overflow-wrap: anywhere }
+.ws-card .ws-card-snippet { max-height: 48vh; overflow: auto; line-height: 1.5 }
+.ws-records summary { cursor: pointer; margin-top: .6rem; color: var(--accent) }
 .ws-card-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .7rem }
 
 .pilot-toolbar { display: flex; flex-wrap: wrap; gap: .55rem; margin: 1rem 0; max-width: 54rem }

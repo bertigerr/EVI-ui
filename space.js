@@ -199,6 +199,15 @@ const panels = createPanels({
   prefs,
   workspace,
   getSession: () => session,
+  onBrokerChange: (s, result) => {
+    if (s !== session) return;
+    const wb = s.workbenches?.find(item => item.id === result.workbench);
+    if (wb) {
+      wb.approved_brokers = result.approved_brokers;
+      wb.pending_brokers = result.pending_brokers;
+    }
+    scheduleConfigSync();
+  },
   onRefreshAll: () => {
     if (session?.online) {
       refreshLive(session);
@@ -226,13 +235,11 @@ const panels = createPanels({
 
 let securitySnapshot = null;
 let securityLoadInFlight = null;
-let lastSecuritySetAt = 0;
-let lastConfigSyncAt = 0;
+let configDirty = false;
 let configSyncTimer = 0;
 
 function setSecuritySnapshot(data) {
   securitySnapshot = data;
-  lastSecuritySetAt = Date.now();
   if (session) {
     session.security = data;
     if (session.state && data) {
@@ -280,20 +287,20 @@ async function loadSecuritySnapshot({ silent = false } = {}) {
 }
 
 function scheduleConfigSync({ fromEvent = false } = {}) {
-  if (fromEvent && Date.now() - lastConfigSyncAt < 2000) return;
-  if (configSyncTimer) clearTimeout(configSyncTimer);
+  // Current nodes send an authoritative SSE snapshot after every applied
+  // reload. A local write response precedes that reload and can still be stale.
+  if (!fromEvent && session?.state?.tools_rotate_required !== undefined) return;
+  configDirty = true;
+  clearTimeout(configSyncTimer);
+  if (document.hidden) return;
   configSyncTimer = setTimeout(() => {
     configSyncTimer = 0;
-    lastConfigSyncAt = Date.now();
     const s = session;
-    if (!s?.online) return;
-    updateRead(s, "state", fresh => {
-      s.state = { ...s.state, ...fresh };
-      controls();
-      panels.renderModels();
-      panels.renderMonitor();
-      renderActivity(s);
-    });
+    if (!s?.online || document.hidden) return;
+    configDirty = false;
+    if ($("tuning").matches(":popover-open") && (!$("access-options").hidden || !$("services-options").hidden)) {
+      loadSecuritySnapshot({ silent: true });
+    }
     updateRead(s, "skills", data => {
       s.skills = data;
       panels.renderArtefactsDrawer();
@@ -432,6 +439,8 @@ function controls() {
   $("open-access-node").hidden = !online;
   $("open-bug-node").hidden = !online;
   $("rotate-token").hidden = !online;
+  $("tools-changed").hidden = !(online && state?.tools_rotate_required);
+  $("rotate-tools").disabled = !online || busy || Boolean(s?.rotatingTools);
   const guardsPill = $("guards-pill");
   if (guardsPill) {
     const relaxedCount = Number(state?.relaxed_guards_count || 0);
@@ -1155,14 +1164,9 @@ function onEvent(s, name, data) {
       updateRead(s, "memory", renderMemory);
       break;
     case "config_reloaded":
+      if (data.event_id != null && data.event_id === s.lastReload) break;
+      s.lastReload = data.event_id;
       scheduleConfigSync({ fromEvent: true });
-      if (
-        Date.now() - lastSecuritySetAt > 2500 &&
-        $("tuning").matches(":popover-open") &&
-        (!$("access-options").hidden || !$("services-options").hidden)
-      ) {
-        loadSecuritySnapshot({ silent: true });
-      }
       break;
     case "turn_error":
     case "turn_done": {
@@ -1300,6 +1304,7 @@ function reset(reason = "") {
   session = null;
   securityLoadInFlight = null;
   securitySnapshot = null;
+  configDirty = false;
   if (configSyncTimer) {
     clearTimeout(configSyncTimer);
     configSyncTimer = 0;
@@ -1660,7 +1665,10 @@ addEventListener("pagehide", () => {
   reset();
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && session?.online) refreshLive(session);
+  if (!document.hidden && session?.online) {
+    refreshLive(session);
+    if (configDirty) scheduleConfigSync({ fromEvent: true });
+  }
 });
 
 // Pre-fill node URL from ?node=... or saved visual profile

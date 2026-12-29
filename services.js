@@ -205,6 +205,17 @@ const SERVICE_CATALOG = [
     title: "Code",
     items: [
       {
+        key: "bitbucket_dc",
+        name: "Bitbucket Server / DC",
+        domain: "code",
+        providers: ["bitbucket_dc"],
+        urlPlaceholder: "https://git.example.org/bitbucket",
+        authTypes: ["bearer", "basic"],
+        tokenLabel: "Personal access token",
+        help: "Use the site URL, including any base path but not /rest. Create a token in your Bitbucket account settings.",
+        showCa: true,
+      },
+      {
         key: "github",
         name: "GitHub",
         domain: "code",
@@ -637,6 +648,9 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       } else if (t === "rocketchat") {
         addIn("user_id", "User ID", "Rocket.Chat user ID", false);
         addIn("token", "Personal access token", "Rocket.Chat token", true);
+      }
+      if (credInputs.token || credInputs.password) {
+        credBox.append(el("small", "Already have a token file? Enter dotenv:///absolute/path/config.env#TOKEN instead of the secret. Use mode 0600 and no symlinks on the node.", "caption"));
       }
     }
 

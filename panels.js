@@ -11,7 +11,7 @@ import { parseWorkstationEnvelope, renderDiffReviewer, renderWorkstationEnvelope
 const VALID_LOG_KINDS = ["note", "decision", "problem", "idea", "summary"];
 const STATUS_LABELS = ["Online", "Attention", "Idle", "Error"];
 
-export function createPanels({ prefs, workspace, getSession, onRefreshAll, onError }) {
+export function createPanels({ prefs, workspace, getSession, onRefreshAll, onBrokerChange, onError }) {
   let lastProbe = null;
   let workstationStatus = null; // Cached result of workstation status skill run
 
@@ -539,6 +539,18 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
 
   $("rotate-epoch").onclick = () => triggerRotate($("rotate-note").value.trim());
   $("quick-rotate").onclick = () => triggerRotate("Operator triggered rotation from Active Space");
+  $("rotate-tools").onclick = async () => {
+    const s = getSession();
+    if (!s?.online || s.rotatingTools) return;
+    s.rotatingTools = true;
+    $("rotate-tools").disabled = true;
+    try {
+      await triggerRotate("Refresh the changed tool list");
+    } finally {
+      s.rotatingTools = false;
+      if (getSession() === s) $("rotate-tools").disabled = !s.online || Boolean(s.turn);
+    }
+  };
 
   // ---- Sortie drawer + Stage worker controller ----
   function openWorkerTab(worker) {
@@ -947,9 +959,10 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         if (!sess?.online) return;
         btn.disabled = true;
         try {
-          await sess.api(`workbenches/${encodeURIComponent(wbId)}/approve-brokers`, { skills: [slug] });
+          const res = await sess.api(`workbenches/${encodeURIComponent(wbId)}/approve-brokers`, { skills: [slug] });
+          if (getSession() !== sess) return;
           notice("Approved broker skill: " + ref);
-          onRefreshAll();
+          onBrokerChange(sess, res);
           onUpdated?.();
         } catch (err) {
           btn.disabled = false;
@@ -968,9 +981,10 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
         if (!sess?.online) return;
         allBtn.disabled = true;
         try {
-          await sess.api(`workbenches/${encodeURIComponent(wbId)}/approve-brokers`, {});
+          const res = await sess.api(`workbenches/${encodeURIComponent(wbId)}/approve-brokers`, {});
+          if (getSession() !== sess) return;
           notice(`Approved ${pendingBrokers.length} broker skills for ${wbId}`);
-          onRefreshAll();
+          onBrokerChange(sess, res);
           onUpdated?.();
         } catch (err) {
           allBtn.disabled = false;
@@ -1324,6 +1338,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
                 el("span", (res.duration_ms ?? 0) + " ms", "pill")
               );
               outWrap.append(resMeta);
+              if (res.diagnostic) outWrap.append(el("p", res.diagnostic, "status-note warn"));
               if (Array.isArray(res.artifacts) && res.artifacts.length) {
                 const artRow = el("div", null, "inline-actions");
                 for (const art of res.artifacts) {
@@ -1578,9 +1593,10 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onErr
               if (!sess?.online) return;
               revBtn.disabled = true;
               try {
-                await sess.api(`workbenches/${encodeURIComponent(wbName)}/revoke-brokers`, { skills: [slug] });
+                const res = await sess.api(`workbenches/${encodeURIComponent(wbName)}/revoke-brokers`, { skills: [slug] });
+                if (getSession() !== sess) return;
                 notice("Revoked broker skill: " + ref);
-                onRefreshAll();
+                onBrokerChange(sess, res);
                 render();
               } catch (err) {
                 notice(err.message);
