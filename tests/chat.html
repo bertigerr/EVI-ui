@@ -1,0 +1,119 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Chat regression tests</title>
+<!-- From the repo root: python3 -m http.server 8765 --bind 127.0.0.1
+     Open http://127.0.0.1:8765/tests/chat.html in a fresh browser context. -->
+<base href="../">
+<output id="result">Running chat regression tests…</output>
+<script type="module">
+const result = document.getElementById("result");
+const $ = id => document.getElementById(id);
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+async function until(condition, message) {
+  const deadline = performance.now() + 5000;
+  while (!condition()) {
+    check(performance.now() < deadline, message);
+    await new Promise(requestAnimationFrame);
+  }
+}
+
+// Exercise the real composer and SSE decoder, controlling only API responses.
+async function run() {
+  check(location.hostname === "127.0.0.1", "Use a loopback origin");
+  // Keep the fixture node out of saved profiles, including on repeated runs.
+  const prefs = new Map();
+  Object.defineProperty(window, "localStorage", {
+    value: { getItem: key => prefs.get(key) ?? null, setItem: (key, value) => prefs.set(key, value) },
+  });
+  const html = await (await fetch("index.html")).text();
+  const page = new DOMParser().parseFromString(html, "text/html");
+  document.body.append(...page.body.children);
+  const snapshot = { mounts: [], provider: "local", model: "test", epoch_id: 1 };
+  let stream, acknowledge, submitted, failHistory = false;
+  let messages = [];
+  const emit = (event, data) => stream.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+  window.fetch = async (url, options) => {
+    const path = new URL(url, location.href).pathname;
+    switch (path) {
+      case "/_ui/bootstrap": return Response.json({ origin: location.origin, token: "test" });
+      case "/api/v1/setup": return Response.json({ connected: true });
+      case "/api/v1/events":
+        return new Response(new ReadableStream({ start(controller) {
+          stream = controller;
+          emit("snapshot", snapshot);
+        }}), { headers: { "Content-Type": "text/event-stream" } });
+      case "/api/v1/chat":
+        submitted = JSON.parse(options.body).text;
+        return new Promise(resolve => { acknowledge = resolve; });
+      case "/api/v1/messages":
+        return failHistory ? new Response(null, { status: 503 }) : Response.json({ messages });
+      default: return Response.json({});
+    }
+  };
+  await import("../space.js");
+  await until(() => document.querySelector(".starter-chip"), "No starter prompts");
+  const draft = $("draft");
+  draft.value = "My unsent question";
+  const starter = document.querySelector(".starter-chip");
+  starter.click();
+  check(!submitted && draft.value === `My unsent question\n${starter.textContent}`, "Starter lost or sent existing draft");
+
+  $("send").click();
+  check(submitted === draft.value && draft.readOnly, "Draft did not enter sending state");
+  $("discuss-mission").click();
+  const handoff = draft.value.slice(submitted.length + 1);
+  check(handoff.includes("mission"), "Missing mission handoff");
+  stream.close();
+  await until(() => $("discuss-mission").disabled, "Connection loss not reflected");
+  await until(() => !$("discuss-mission").disabled, "Did not reconnect");
+  acknowledge(Response.json({ event_id: 1 }));
+  await until(() => !draft.readOnly, "Submission never finished");
+  check(!$("send").disabled && draft.value === handoff, "Late acknowledgement blocked sending or erased the handoff");
+
+  $("send").click();
+  acknowledge(Response.json({ error: "security_locked", message: "Locked" }, { status: 403 }));
+  await until(() => !draft.readOnly, "Security lock left composer frozen");
+  check(!$("send").disabled && draft.value === handoff, "Security lock discarded session or draft");
+
+  messages = [{ role: "user", event_id: 2, text: "Previous conversation" }];
+  emit("epoch_rotated", { closed_epoch_id: 1, new_epoch_id: 2 });
+  await until(() => $("history").textContent.includes(messages[0].text), "History did not load");
+  failHistory = true;
+  stream.close();
+  await until(() => document.querySelector(".history-retry"), "Failed history refresh had no retry");
+  check($("history").textContent.includes(messages[0].text), "Failed refresh erased history");
+  failHistory = false;
+  messages.push({ role: "assistant", event_id: 2, text: "Recovered response" });
+  document.querySelector(".history-retry").click();
+  await until(() => $("history").textContent.includes(messages[1].text), "Retry did not recover conversation");
+  check(draft.value === handoff, "Reconnect erased draft");
+
+  draft.value = "Only restore this request";
+  $("send").click();
+  emit("turn_start", { event_id: 3 });
+  emit("turn_error", { event_id: 3, approval_hash: "test", reason: "Confirmation required" });
+  await until(() => $("reply").querySelector("button"), "No grant action");
+  acknowledge(Response.json({ event_id: 3 }));
+  await until(() => !draft.readOnly, "Early turn completion blocked composer");
+  $("reply").querySelector("button").click();
+  await until(() => draft.value === submitted, "Approval did not restore the matching prompt");
+  draft.value = "";
+  emit("turn_start", { event_id: 4 });
+  emit("turn_error", { event_id: 4, approval_hash: "other", reason: "Confirmation required" });
+  await until(() => $("reply").querySelector("button:enabled"), "No grant for remote turn");
+  const grant = $("reply").querySelector("button");
+  grant.click();
+  await until(() => grant.textContent.includes("Granted"), "Grant failed");
+  check(!draft.value, "Remote turn restored an unrelated private prompt");
+}
+
+try {
+  await run();
+  result.textContent = document.title = "PASS: Chat regression tests";
+} catch (error) {
+  result.textContent = document.title = "FAIL: " + error.message;
+  throw error;
+}
+</script>
