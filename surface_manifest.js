@@ -121,7 +121,7 @@ export const ACTIVE_SPACE_SURFACE_MANIFEST = Object.freeze({
     },
     {
       goal: "Connect services or adjust node protections",
-      how: "Top Bar → Connect services → choose Confluence, Jira, Rocket.Chat or another service → save → Test connection. Enter tokens only in the form. For protections: Settings (Ctrl+K) → Access.",
+      how: "Top Bar → Connect services → choose a service → Save → Test connection. Enter tokens only in the form. For protections: Settings → Access.",
     },
   ],
 });
