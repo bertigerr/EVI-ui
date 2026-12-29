@@ -3,6 +3,7 @@
 // inline security confirmations (no native confirm/alert), and clean session teardown.
 import { $, caption, el, fileRowButton, formatPct, formatTime, icon, notice, setLamp } from "./dom.js";
 import { parseWorkstationEnvelope, renderWorkstationEnvelope } from "./cards.js";
+import { trace } from "./trace.js";
 import { createField } from "./field.js";
 import { renderMarkdown } from "./markdown.js";
 import { link, nodeOrigin } from "./node.js";
@@ -185,6 +186,7 @@ const workspace = createWorkspace({
   field,
   getSession: () => session,
   onDrawerOpen(name) {
+    if (configDirty) scheduleConfigSync({ fromEvent: true });
     if (name === "Sortie") panels.renderSortieDrawer();
     else if (name === "Artefacts") panels.renderArtefactsDrawer();
     else if (name === "Workbenches") panels.renderWorkbenchesDrawer();
@@ -286,13 +288,19 @@ async function loadSecuritySnapshot({ silent = false } = {}) {
   return securityLoadInFlight;
 }
 
+function usesToolCatalog() {
+  return !document.hidden && (!$("drawer").hidden || $("tuning").matches(":popover-open"));
+}
+
 function scheduleConfigSync({ fromEvent = false } = {}) {
   // Current nodes send an authoritative SSE snapshot after every applied
   // reload. A local write response precedes that reload and can still be stale.
   if (!fromEvent && session?.state?.tools_rotate_required !== undefined) return;
   configDirty = true;
   clearTimeout(configSyncTimer);
-  if (document.hidden) return;
+  // Other chat tabs already receive the epoch banner via SSE. Do not have
+  // each idle tab probe the node's sandbox and enumerate every workbench.
+  if (!usesToolCatalog()) return;
   configSyncTimer = setTimeout(() => {
     configSyncTimer = 0;
     const s = session;
@@ -349,10 +357,9 @@ $("open-access-node").onclick = () => {
   prefs.openSettingsTab("access-options");
 };
 $("tuning").addEventListener("toggle", e => {
-  if (e.newState === "closed") services.dismiss();
-  if (e.newState === "open" && (!$("access-options").hidden || !$("services-options").hidden)) {
-    loadSecuritySnapshot();
-  }
+  if (e.newState === "closed") return services.dismiss();
+  if (configDirty) scheduleConfigSync({ fromEvent: true });
+  else if (!$("access-options").hidden || !$("services-options").hidden) loadSecuritySnapshot();
 });
 
 function updateDomainLabels(now = new Date()) {
@@ -1166,6 +1173,7 @@ function onEvent(s, name, data) {
     case "config_reloaded":
       if (data.event_id != null && data.event_id === s.lastReload) break;
       s.lastReload = data.event_id;
+      if (usesToolCatalog()) trace("config_reloaded", { event_id: data.event_id });
       scheduleConfigSync({ fromEvent: true });
       break;
     case "turn_error":

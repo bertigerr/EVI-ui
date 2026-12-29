@@ -50,8 +50,8 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
   - **Memory:** `Global state`, `User profile`, `Identity (SOUL)`, local FTS5 search
     (`GET /api/v1/memory?query=`), and interactive **Pilot Log** (`GET/POST /api/v1/pilot-log`). Filter by exact scope and kind with the search field empty for newest-first results. Text searches rank by relevance. Use **Load more** for earlier entries on nodes that support pagination.
 - **Tools changed:** after mounting a workbench or changing skill access, use **Rotate epoch** in chat
-  to refresh its fixed tool list. This does not rotate the UI token. Hidden tabs refresh the catalog
-  when you return to them.
+  to refresh its fixed tool list. This does not rotate the UI token. Idle chat tabs defer fetching the
+  catalog until you open a drawer or Settings.
 - **Model Monitor & Epoch Controls:** live model catalog (`GET /api/v1/models`), Custom API
   gateway probe (`POST /api/v1/models/probe`), confirmed hot model switch & epoch rotation
   (`POST /api/v1/models/select`), manual epoch rotation (`POST /api/v1/rotate`), and ephemeral

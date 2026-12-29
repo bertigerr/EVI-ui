@@ -153,15 +153,12 @@ export function link(origin, initialToken) {
               "epoch_rotated",
               "model_switched",
               "setup_completed",
-              "config_reloaded",
             ].includes(event)
           ) {
-            if (event !== "config_reloaded" || !document.hidden) {
-              trace(event, {
-                event_id: Number.isSafeInteger(payload.event_id) ? payload.event_id : undefined,
-                ms: started ? Math.round(performance.now() - started) : 0,
-              });
-            }
+            trace(event, {
+              event_id: Number.isSafeInteger(payload.event_id) ? payload.event_id : undefined,
+              ms: started ? Math.round(performance.now() - started) : 0,
+            });
             if (event === "turn_error" || event === "turn_done") started = 0;
           }
           consume(event, payload);
