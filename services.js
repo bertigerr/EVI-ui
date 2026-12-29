@@ -467,7 +467,12 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       const item = Array.isArray(env?.items) ? env.items[0] : null;
       const ok = res?.ok !== false && env?.ok === true && item?.account === acc.id && item.extra?.ok === true;
       const sub = item?.subtitle || (ok ? "OK" : String(env?.error || res?.output || "Ping failed").slice(0, 140));
-      const detail = !ok && item?.snippet ? `${sub}: ${String(item.snippet).slice(0, 140)}` : sub;
+      const hints = {
+        auth_error: "Access denied. Check your credentials and permissions, then try again.",
+        tls_error: "Could not verify the server certificate. Check the URL and your organization’s CA certificate.",
+        network_error: "Could not reach the server. Check your network and the service URL.",
+      };
+      const detail = ok ? sub : hints[item?.extra?.status] || sub;
       pingResults.set(key, { ok, label: ok ? "Connected" : "Test failed" });
       setStatus(ok ? `${acc.label || acc.id} connected. ${detail}` : `${acc.label || acc.id}: ${detail}`, ok ? "ok" : "err");
       notice(ok ? `${acc.label || acc.id}: ${sub}` : `${acc.label || acc.id} test failed.`);
@@ -745,7 +750,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       fieldsSlot,
       caption(isEdit
         ? "Leave all sign-in fields blank to keep your saved credentials."
-        : "EVI saves credentials locally and enables read-only access. Choose Test connection after saving to contact the service."),
+        : `EVI saves credentials locally and requests access for the ${spec.domain} and workstation tools. This account starts read-only. Choose Test connection after saving to check access.`),
       acts
     );
 
@@ -754,8 +759,10 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       const dep = curDep();
       const provider = dep.provider || spec.providers[0];
       const baseUrl = (urlIn.value || dep.defaultUrl || spec.defaultUrl || "").trim();
-      const url = URL.parse(baseUrl);
-      if (!url) {
+      let url;
+      try {
+        url = new URL(baseUrl);
+      } catch {
         urlIn.setCustomValidity("Enter the full server URL, including the protocol.");
         urlIn.reportValidity();
         return;
@@ -769,15 +776,17 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
         urlIn.reportValidity();
         return;
       }
-      if (dep.id === "cloud" && ["jira", "confluence"].includes(spec.key) && !/^\/(wiki\/?)?$/.test(url.pathname)) {
+      const siteOnly = dep.id === "cloud" && (spec.key === "jira" || spec.key === "confluence");
+      if (siteOnly && !/^\/(wiki\/?)?$/.test(url.pathname)) {
         urlIn.setCustomValidity(`Enter the site address only: ${url.origin}`);
         urlIn.reportValidity();
         return;
       }
       const label = labelIn.value.trim() || spec.name;
+      const currentAccounts = findWorkstationWb(getSnapshot()).workstation_accounts || [];
       const accountId = existingAccount
         ? existingAccount.id
-        : uniqueAccountId(slugifyId(labelIn.value.trim() || spec.key, spec.key), wb.workstation_accounts);
+        : uniqueAccountId(slugifyId(labelIn.value.trim() || spec.key, spec.key), currentAccounts);
 
       const authType = authSel.value || curAuthTypes()[0];
       let cred = null;
@@ -814,11 +823,13 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
         label,
         domain: spec.domain,
         provider,
-        base_url: dep.id === "cloud" && ["jira", "confluence"].includes(spec.key) ? url.origin : baseUrl,
+        base_url: siteOnly ? url.origin : baseUrl,
         ca_bundle: fieldsSlot.contains(caIn) ? caIn.value.trim() : "",
         mode: existingAccount?.mode || "read_only",
         enabled: existingAccount ? existingAccount.enabled !== false : true,
-        default: Boolean(defaultChk.checked),
+        default: !isEdit && !domainAccounts.length
+          ? !currentAccounts.some(a => a.domain === spec.domain)
+          : defaultChk.checked,
         auto_enable_skill: !isEdit,
       };
       if (cred) body.credential = cred;

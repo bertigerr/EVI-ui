@@ -100,9 +100,9 @@ h2 { color: var(--soft) }
 .monitor .sep { display: none }
 .monitor button:not([hidden]) ~ .sep:has(+ button:not([hidden])) { display: block }
 .no-monitor .monitor { visibility: hidden }
-.monitor #connect-services { color: var(--accent); white-space: nowrap; flex: none; gap: .28rem }
+.monitor #connect-services { color: var(--accent); gap: .28rem }
 .top button[popovertarget]:not(.icon) { align-self: stretch }
-.monitor button { gap: .55rem; padding: .48rem .94rem; color: var(--soft); font-size: .9rem }
+.monitor button { flex: none; white-space: nowrap; gap: .55rem; padding: .48rem .94rem; color: var(--soft); font-size: .9rem }
 .monitor button:hover, .top button.open { background: var(--hover); color: var(--ink) }
 .led {
   --led: var(--idle); display: inline-block; width: .415rem; height: .415rem; flex: none;
@@ -1007,6 +1007,7 @@ body.field.focus #contours { left: 0; width: 100%; opacity: .58 }
   #scope-name { letter-spacing: .04em; font-size: .73rem }
   .top { padding: 0 .44rem; column-gap: .22rem }
   .monitor { justify-content: space-between; gap: .12rem }
+  .monitor #guards-pill { order: -1; margin-left: 0 }
   .model-top .caps { display: none }
   .monitor button { font-size: .81rem; padding: .38rem }
   .model-top strong { font-size: .77rem }
