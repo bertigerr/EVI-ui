@@ -93,6 +93,7 @@ const prefs = createPrefs({
 });
 
 let pendingChatContext = null;
+let contextVersion = 0;
 
 function renderChatContextStrip() {
   const strip = $("chat-context-strip");
@@ -120,6 +121,7 @@ function renderChatContextStrip() {
 async function attachSurfaceContextToChat(payload) {
   if (!payload) return;
   const s = session;
+  const version = ++contextVersion;
   if (payload.kind === "workbench_file" && payload.workbench && payload.path) {
     const lineLabel =
       payload.startLine && payload.endLine
@@ -158,6 +160,7 @@ async function attachSurfaceContextToChat(payload) {
       const blob =
         payload.blob || new Blob([String(payload.fullText)], { type: "text/plain;charset=utf-8" });
       const res = await s.uploadAttachment(blob, payload.filename || payload.name || "context.txt");
+      if (s !== session || contextVersion !== version) return;
       const att = res?.attachment;
       if (att?.id) {
         pendingChatContext = {
@@ -172,6 +175,7 @@ async function attachSurfaceContextToChat(payload) {
         return;
       }
     } catch (err) {
+      if (s !== session || contextVersion !== version) return;
       notice("Could not attach file: " + err.message);
     }
   }
@@ -492,6 +496,9 @@ function controls() {
   draft.placeholder = state ? `Ask ${currentEntityName(s)}…` : "Link a node to chat…";
   $("bug-btn").disabled = !online;
   $("send").disabled = !online || Boolean(s.sending || s.stopping || (!busy && s.pending));
+  for (const chip of $("history").querySelectorAll(".starter-chip")) {
+    chip.disabled = busy || $("send").disabled;
+  }
   $("send").querySelector("use").setAttribute("href", busy ? "#stop" : "#send-arrow");
   $("send").title = busy ? "Stop active turn on this node" : "Send";
   $("send").setAttribute("aria-label", $("send").title);
@@ -810,7 +817,12 @@ function renderEmptyChatWelcome(s) {
     const chip = el("button", text, "starter-chip");
     chip.type = "button";
     chip.onclick = () => {
-      if (!session?.online || session.turn || session.sending) return;
+      if (session !== s || s.turn || $("send").disabled) return;
+      // A starter is one-click only when there is nothing else to send.
+      if (draft.value.trim() || pendingChatContext) {
+        workspace.focusChat(text);
+        return;
+      }
       draft.value = text;
       draft.focus();
       $("composer").requestSubmit();
@@ -977,10 +989,22 @@ async function fetchHistory(s) {
     }
     if (!hasConversation && !s.turn && !s.pending) nodes.push(renderEmptyChatWelcome(s));
     $("history").replaceChildren(...nodes);
+    s.historyLoaded = true;
     if (bottom) follow();
     controls();
   } catch (err) {
+    if (session !== s || gen !== s.historyVersion) return;
     handleError(s, err);
+    if (session !== s) return;
+    const retry = el("button", "Retry loading conversation", "action history-retry");
+    retry.type = "button";
+    retry.onclick = () => {
+      retry.disabled = true;
+      fetchHistory(s);
+    };
+    if (!s.historyLoaded) $("history").replaceChildren();
+    $("history").querySelector(".history-retry")?.remove();
+    $("history").append(retry);
   }
 }
 
@@ -1011,7 +1035,7 @@ function refreshLive(s) {
 
 function handleError(s, err) {
   if (s !== session) return;
-  if (err.status === 401 || err.status === 403) {
+  if (err.status === 401 || (err.status === 403 && err.code !== "security_locked")) {
     const hadConnect = Boolean(pendingConnectResolve);
     reset(err.message);
     if (!hadConnect) onboarding?.show("connect", { note: err.message, noteKind: "err" });
@@ -1036,8 +1060,11 @@ function onEvent(s, name, data) {
       s.delay = 1000;
       prefs.syncNodeFromState(data, s.origin);
       if (resumed) {
-        if (first) workspace.setLinked(true);
-        $("history").replaceChildren(caption("Loading…"));
+        s.streamVersion++;
+        if (first) {
+          workspace.setLinked(true);
+          $("history").replaceChildren(caption("Loading…"));
+        }
         $("missions").replaceChildren(caption("Loading…"));
         $("memory-items").replaceChildren(caption("Loading…"));
         s.tasks = null;
@@ -1205,20 +1232,24 @@ function onEvent(s, name, data) {
                 "status-note warn"
               )
             );
-            const savedPrompt = s.pendingText || "";
+            const submission = s.lastSubmission;
             const grantBtn = el("button", "Allow once (5 min)", "action accent");
             grantBtn.type = "button";
             grantBtn.onclick = async () => {
               grantBtn.disabled = true;
               try {
                 await s.api("egress/grant", { approval_hash: data.approval_hash, ttl_sec: 300 });
-                if (savedPrompt && !draft.value.trim()) {
-                  draft.value = savedPrompt;
+                if (s !== session) return;
+                if (data.event_id != null && submission?.id === data.event_id && !draft.value.trim() && !pendingChatContext) {
+                  draft.value = submission.text;
                   draft.focus();
+                  notice("One-shot egress grant recorded. Message restored to composer — press Send to retry.");
+                } else {
+                  notice("One-shot egress grant recorded. Check your draft before resending.");
                 }
-                notice("One-shot egress grant recorded. Message restored to composer — press Send to retry.");
                 grantBtn.textContent = "Granted (resend message)";
               } catch (err) {
+                if (s !== session) return;
                 grantBtn.disabled = false;
                 notice("Grant failed: " + err.message);
               }
@@ -1353,6 +1384,7 @@ function startSession(origin, token, label) {
     ...link(origin, token),
     label,
     historyVersion: 0,
+    streamVersion: 0,
     versions: {},
     tools: new Map(),
     online: false,
@@ -1404,7 +1436,7 @@ $("leave").onclick = () => {
     onboarding?.show("connect");
     return;
   }
-  if (draft.value.trim()) {
+  if (draft.value.trim() || pendingChatContext) {
     showSessionConfirm("Disconnect and discard your unsent chat draft?", () => {
       $("scope-panel").hidePopover();
       reset("");
@@ -1419,11 +1451,13 @@ $("leave").onclick = () => {
 
 $("rotate-token").onclick = () => {
   if (!session?.online) return;
-  showSessionConfirm("Rotate the node UI session token? This revokes all active browser sessions immediately.", async () => {
+  const warning = draft.value.trim() || pendingChatContext ? " Your unsent chat draft will be discarded." : "";
+  showSessionConfirm("Rotate the node UI session token? This revokes all active browser sessions immediately." + warning, async () => {
     const s = session;
     if (!s?.online) return;
     try {
       const res = await s.api("session/rotate", {});
+      if (s !== session) return;
       $("scope-panel").hidePopover();
       const note = "Session token rotated. Read the new token from: " + (res.token_path || "runtime/ui.token");
       reset(note);
@@ -1589,7 +1623,8 @@ $("composer").onsubmit = async event => {
   const s = session;
   if (!s?.online || $("send").disabled) return;
   const turn = s.turn;
-  const text = draft.value.trim();
+  const originalDraft = draft.value;
+  const text = originalDraft.trim();
   s.error = "";
   if (turn) {
     s.stopping = true;
@@ -1627,15 +1662,27 @@ $("composer").onsubmit = async event => {
           chatPayload.attachments = pendingChatContext.attachments;
         }
       }
+      const context = pendingChatContext;
+      const streamVersion = s.streamVersion;
+      // A turn (including a grant request) can arrive before the POST response.
+      const submission = { text };
+      s.lastSubmission = submission;
       const result = await s.api("chat", chatPayload);
       if (s !== session) return;
-      draft.value = "";
-      pendingChatContext = null;
-      renderChatContextStrip();
+      submission.id = result.event_id;
+      // Mission and surface handoffs can append text even to a read-only composer.
+      if (draft.value === originalDraft) draft.value = "";
+      else if (draft.value.startsWith(originalDraft + "\n")) draft.value = draft.value.slice(originalDraft.length + 1);
+      if (pendingChatContext === context) {
+        pendingChatContext = null;
+        renderChatContextStrip();
+      }
       $("history").querySelector(".chat-welcome")?.remove();
-      if (s.completed !== result.event_id && s.online) {
+      if (streamVersion !== s.streamVersion) {
+        // A completion may have fallen into the SSE gap. Never wait for its replay.
+        if (s.online) fetchHistory(s);
+      } else if (s.completed !== result.event_id && s.online) {
         s.pending = result.event_id;
-        s.pendingText = text;
         const art = el("article", null, "message you");
         art.append(heading("user"), el("p", text));
         $("pending").replaceChildren(art);

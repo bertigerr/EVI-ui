@@ -1353,8 +1353,11 @@ body.ob-booting #onboarding .ob-stage { opacity: 0; pointer-events: none }
   color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: color-mix(in srgb, var(--accent) 10%, var(--paper));
 }
+.slot .chat-welcome { gap: .35rem; padding-block: .2rem }
+.slot .chat-welcome .caption { display: none }
+.slot .starter-chips { gap: .35rem; margin-top: 0 }
 .slot .chat-welcome-lead { font-size: .98rem }
-.slot .starter-chip { font-size: .82rem; padding: .42rem .68rem }
+.slot .starter-chip { font-size: .82rem; padding: .28rem .68rem }
 
 /* Workbenches Hub & Quarantine Skill Reviewer */
 .wb-drawer-actions { display: flex; gap: .45rem; margin-bottom: .75rem; flex-wrap: wrap }
