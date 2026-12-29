@@ -3,6 +3,7 @@
 // inline security confirmations (no native confirm/alert), and clean session teardown.
 import { $, caption, el, fileRowButton, formatPct, formatTime, icon, notice, setLamp } from "./dom.js";
 import { parseWorkstationEnvelope, renderWorkstationEnvelope } from "./cards.js";
+import { trace } from "./trace.js";
 import { createField } from "./field.js";
 import { renderMarkdown } from "./markdown.js";
 import { link, nodeOrigin } from "./node.js";
@@ -41,6 +42,7 @@ const prefs = createPrefs({
     onboarding?.syncThemeButton(light);
   },
   onTuningTab(panelId) {
+    if (panelId !== "services-options") services.dismiss();
     if (panelId === "access-options" || panelId === "services-options") {
       loadSecuritySnapshot();
     }
@@ -184,6 +186,7 @@ const workspace = createWorkspace({
   field,
   getSession: () => session,
   onDrawerOpen(name) {
+    if (configDirty) scheduleConfigSync({ fromEvent: true });
     if (name === "Sortie") panels.renderSortieDrawer();
     else if (name === "Artefacts") panels.renderArtefactsDrawer();
     else if (name === "Workbenches") panels.renderWorkbenchesDrawer();
@@ -198,6 +201,15 @@ const panels = createPanels({
   prefs,
   workspace,
   getSession: () => session,
+  onBrokerChange: (s, result) => {
+    if (s !== session) return;
+    const wb = s.workbenches?.find(item => item.id === result.workbench);
+    if (wb) {
+      wb.approved_brokers = result.approved_brokers;
+      wb.pending_brokers = result.pending_brokers;
+    }
+    scheduleConfigSync();
+  },
   onRefreshAll: () => {
     if (session?.online) {
       refreshLive(session);
@@ -225,13 +237,11 @@ const panels = createPanels({
 
 let securitySnapshot = null;
 let securityLoadInFlight = null;
-let lastSecuritySetAt = 0;
-let lastConfigSyncAt = 0;
+let configDirty = false;
 let configSyncTimer = 0;
 
 function setSecuritySnapshot(data) {
   securitySnapshot = data;
-  lastSecuritySetAt = Date.now();
   if (session) {
     session.security = data;
     if (session.state && data) {
@@ -266,32 +276,39 @@ async function loadSecuritySnapshot({ silent = false } = {}) {
       setSecuritySnapshot(data);
       return data;
     } catch (err) {
+      if (session !== s) return null;
       if (!silent) notice(err.message || "Could not load node settings.");
       access?.render();
       services?.render();
       return null;
     } finally {
-      securityLoadInFlight = null;
+      if (session === s) securityLoadInFlight = null;
     }
   })();
   return securityLoadInFlight;
 }
 
+function usesToolCatalog() {
+  return !document.hidden && (!$("drawer").hidden || $("tuning").matches(":popover-open"));
+}
+
 function scheduleConfigSync({ fromEvent = false } = {}) {
-  if (fromEvent && Date.now() - lastConfigSyncAt < 2000) return;
-  if (configSyncTimer) clearTimeout(configSyncTimer);
+  // Current nodes send an authoritative SSE snapshot after every applied
+  // reload. A local write response precedes that reload and can still be stale.
+  if (!fromEvent && session?.state?.tools_rotate_required !== undefined) return;
+  configDirty = true;
+  clearTimeout(configSyncTimer);
+  // Other chat tabs already receive the epoch banner via SSE. Do not have
+  // each idle tab probe the node's sandbox and enumerate every workbench.
+  if (!usesToolCatalog()) return;
   configSyncTimer = setTimeout(() => {
     configSyncTimer = 0;
-    lastConfigSyncAt = Date.now();
     const s = session;
-    if (!s?.online) return;
-    updateRead(s, "state", fresh => {
-      s.state = { ...s.state, ...fresh };
-      controls();
-      panels.renderModels();
-      panels.renderMonitor();
-      renderActivity(s);
-    });
+    if (!s?.online || document.hidden) return;
+    configDirty = false;
+    if ($("tuning").matches(":popover-open") && (!$("access-options").hidden || !$("services-options").hidden)) {
+      loadSecuritySnapshot({ silent: true });
+    }
     updateRead(s, "skills", data => {
       s.skills = data;
       panels.renderArtefactsDrawer();
@@ -330,15 +347,19 @@ const services = createServices({
   },
 });
 
+$("connect-services").onclick = () => {
+  prefs.openSettingsTab("services-options");
+  $("tuning").querySelector('[aria-controls="services-options"]').focus();
+};
 $("guards-pill").onclick = () => prefs.openSettingsTab("access-options");
 $("open-access-node").onclick = () => {
   if ($("scope-panel").matches(":popover-open")) $("scope-panel").hidePopover();
   prefs.openSettingsTab("access-options");
 };
 $("tuning").addEventListener("toggle", e => {
-  if (e.newState === "open" && (!$("access-options").hidden || !$("services-options").hidden)) {
-    loadSecuritySnapshot();
-  }
+  if (e.newState === "closed") return services.dismiss();
+  if (configDirty) scheduleConfigSync({ fromEvent: true });
+  else if (!$("access-options").hidden || !$("services-options").hidden) loadSecuritySnapshot();
 });
 
 function updateDomainLabels(now = new Date()) {
@@ -425,6 +446,8 @@ function controls() {
   $("open-access-node").hidden = !online;
   $("open-bug-node").hidden = !online;
   $("rotate-token").hidden = !online;
+  $("tools-changed").hidden = !(online && state?.tools_rotate_required);
+  $("rotate-tools").disabled = !online || busy || Boolean(s?.rotatingTools);
   const guardsPill = $("guards-pill");
   if (guardsPill) {
     const relaxedCount = Number(state?.relaxed_guards_count || 0);
@@ -1148,14 +1171,10 @@ function onEvent(s, name, data) {
       updateRead(s, "memory", renderMemory);
       break;
     case "config_reloaded":
+      if (data.event_id != null && data.event_id === s.lastReload) break;
+      s.lastReload = data.event_id;
+      if (usesToolCatalog()) trace("config_reloaded", { event_id: data.event_id });
       scheduleConfigSync({ fromEvent: true });
-      if (
-        Date.now() - lastSecuritySetAt > 2500 &&
-        $("tuning").matches(":popover-open") &&
-        (!$("access-options").hidden || !$("services-options").hidden)
-      ) {
-        loadSecuritySnapshot({ silent: true });
-      }
       break;
     case "turn_error":
     case "turn_done": {
@@ -1291,7 +1310,9 @@ function reset(reason = "") {
     onboarding?.resetSession();
   }
   session = null;
+  securityLoadInFlight = null;
   securitySnapshot = null;
+  configDirty = false;
   if (configSyncTimer) {
     clearTimeout(configSyncTimer);
     configSyncTimer = 0;
@@ -1652,7 +1673,10 @@ addEventListener("pagehide", () => {
   reset();
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && session?.online) refreshLive(session);
+  if (!document.hidden && session?.online) {
+    refreshLive(session);
+    if (configDirty) scheduleConfigSync({ fromEvent: true });
+  }
 });
 
 // Pre-fill node URL from ?node=... or saved visual profile

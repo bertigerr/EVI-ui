@@ -153,7 +153,6 @@ export function link(origin, initialToken) {
               "epoch_rotated",
               "model_switched",
               "setup_completed",
-              "config_reloaded",
             ].includes(event)
           ) {
             trace(event, {

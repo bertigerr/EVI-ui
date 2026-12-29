@@ -27,6 +27,11 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
 
 ## Working in Active Space
 
+- **Connect services** in the top bar (also **Settings → Services**): choose **Connect Confluence**,
+  **Connect Jira**, **Connect Rocket.Chat** or another service. For Atlassian Cloud, use your site URL,
+  email and API token. For Rocket.Chat, use your server URL, user ID and personal access token.
+  Enter secrets in the form, never in chat. Save the account, then select **Test connection** for a
+  read-only check. Saving alone does not verify access. New accounts start in **Read** mode.
 - **Instrument Panel:** visual node profiles (`Personal` / `Work` label, saved URL, custom
   accent swatches — never tokens), device date/time, dark/light theme, live **Resources Monitor**
   (`Messengers`, `Workbenches`, `Agents`, plus a compact **Guards** pill when protections are
@@ -43,7 +48,10 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
     cooperative cancellation (`POST /api/v1/chat/cancel`).
   - **Missions:** live `task_cards` from `GET /api/v1/tasks` with full detail tabs and Chat handoff.
   - **Memory:** `Global state`, `User profile`, `Identity (SOUL)`, local FTS5 search
-    (`GET /api/v1/memory?query=`), and interactive **Pilot Log** (`GET/POST /api/v1/pilot-log`).
+    (`GET /api/v1/memory?query=`), and interactive **Pilot Log** (`GET/POST /api/v1/pilot-log`). Filter by exact scope and kind with the search field empty for newest-first results. Text searches rank by relevance. Use **Load more** for earlier entries on nodes that support pagination.
+- **Tools changed:** after mounting a workbench or changing skill access, use **Rotate epoch** in chat
+  to refresh its fixed tool list. This does not rotate the UI token. Idle chat tabs defer fetching the
+  catalog until you open a drawer or Settings.
 - **Model Monitor & Epoch Controls:** live model catalog (`GET /api/v1/models`), Custom API
   gateway probe (`POST /api/v1/models/probe`), confirmed hot model switch & epoch rotation
   (`POST /api/v1/models/select`), manual epoch rotation (`POST /api/v1/rotate`), and ephemeral

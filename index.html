@@ -84,7 +84,10 @@
     </div>
     <div class="sep monitor-sep"></div>
     <div class="monitor" role="group" aria-label="Resources Monitor" title="Resources Monitor">
-      <span class="caps">Monitor</span>
+      <button id="connect-services" type="button" aria-controls="services-options">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Connect services
+      </button>
+      <div class="sep"></div>
       <button id="messengers" popovertarget="messengers-list"></button>
       <div class="sep"></div>
       <button id="workbenches" popovertarget="workbenches-list"></button>
@@ -207,6 +210,10 @@
             <div id="history"></div>
             <div id="pending" hidden></div>
             <div id="reply" hidden></div>
+          </div>
+          <div id="tools-changed" role="status" hidden>
+            <span>Tools changed. Rotate to refresh this chat’s tool list.</span>
+            <button type="button" class="action accent" id="rotate-tools">Rotate epoch</button>
           </div>
           <p id="chat-status" class="status-note" role="status"></p>
           <form id="composer" class="compose" autocomplete="off">

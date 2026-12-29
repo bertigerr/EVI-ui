@@ -64,7 +64,9 @@ export function renderWorkstationEnvelope(envelope, { onOpenItem } = {}) {
   }
 
   if (!envelope.items.length) {
-    wrap.append(el("p", "No items returned.", "caption"));
+    wrap.append(envelope.error
+      ? el("p", envelope.error, "status-note err")
+      : el("p", "No items returned.", "caption"));
     return wrap;
   }
 
@@ -97,8 +99,47 @@ export function renderWorkstationEnvelope(envelope, { onOpenItem } = {}) {
     }
     if (badges.childElementCount) card.append(badges);
 
-    if (item.snippet) {
-      card.append(el("div", String(item.snippet), "ws-card-snippet"));
+    const details = item.extra;
+    const body = !isDraft && ["wiki", "tracker"].includes(item.domain) ? details?.body : null;
+    if (body || item.snippet) {
+      card.append(el(body ? "pre" : "div", body || item.snippet, "ws-card-snippet"));
+    }
+    if (details && (item.domain === "wiki" || item.domain === "tracker")) {
+      for (const key of ["comments", "links", "fields", "attachments"]) {
+        const records = details[key];
+        const more = details[`${key}_next_offset`];
+        if (!Array.isArray(records) || (!records.length && !Number.isInteger(more))) continue;
+        const section = el("details", null, "ws-records");
+        section.open = envelope.action === key;
+        section.append(el("summary", `${key[0].toUpperCase()}${key.slice(1)} (${records.length})`));
+        for (const record of records) {
+          const link = safeHttpsUrl(record?.url);
+          if (link) {
+            const a = el("a", record.title || record.name || link);
+            a.href = link;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            section.append(a);
+          }
+          section.append(el("pre", JSON.stringify(record, null, 2), "ws-card-snippet"));
+        }
+        if (Number.isInteger(more)) section.append(el("p", `More: ${key} --id ${item.id} --offset ${more}`, "caption"));
+        card.append(section);
+      }
+      if (Number.isInteger(details.next_offset)) {
+        card.append(el("p", `More available. Run again with --offset ${details.next_offset}.`, "caption"));
+      }
+    }
+    if (item.domain === "mcp" && details) {
+      const section = el("details", null, "ws-records");
+      section.append(
+        el("summary", details.inputSchema ? "Input schema" : "Tool result"),
+        el("pre", JSON.stringify(details.inputSchema ?? details, null, 2), "ws-card-snippet")
+      );
+      card.append(section);
+    }
+    if (item.domain === "chat" && details?.next_id) {
+      card.append(el("p", `Continue the search with --id ${details.next_id}.`, "caption"));
     }
 
     const actions = el("div", null, "ws-card-actions");

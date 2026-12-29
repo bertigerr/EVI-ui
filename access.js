@@ -106,21 +106,24 @@ export function createAccess({ getSession, getSnapshot, setSnapshot, loadSnapsho
 
   async function applySecurity(payload, successNotice, { slot = "global", pendingValue = null } = {}) {
     const s = getSession();
-    if (!s?.online) return;
+    if (!s?.online || busy) return;
     busy = true;
     setStatus("Applying…", "");
     render();
     try {
       const updated = await s.api("security", payload);
+      if (s !== getSession()) return;
       setSnapshot(updated);
       pendingConfirm = null;
       setStatus(successNotice || "Saved.", "ok");
       if (successNotice) notice(successNotice);
       onSync();
     } catch (err) {
+      if (s !== getSession()) return;
       if (err.code === "confirmation_required" && !payload.confirm_relax) {
         const list = Array.isArray(err.relaxations) ? err.relaxations.join("; ") : err.message;
         busy = false;
+        setStatus("");
         askConfirm(
           slot,
           "Confirm access relaxation",
@@ -134,19 +137,22 @@ export function createAccess({ getSession, getSnapshot, setSnapshot, loadSnapsho
       setStatus(err.message || "Update failed.", "err");
       notice(err.message || "Update failed.");
     } finally {
-      busy = false;
-      render();
+      if (s === getSession()) {
+        busy = false;
+        render();
+      }
     }
   }
 
   async function resetDefaults() {
     const s = getSession();
-    if (!s?.online) return;
+    if (!s?.online || busy) return;
     busy = true;
     setStatus("Resetting to safe defaults…", "");
     render();
     try {
       const res = await s.api("security/reset", {});
+      if (s !== getSession()) return;
       setSnapshot(res);
       pendingConfirm = null;
       const count = (res.reset_actions || []).length;
@@ -157,11 +163,14 @@ export function createAccess({ getSession, getSnapshot, setSnapshot, loadSnapsho
       notice(msg);
       onSync();
     } catch (err) {
+      if (s !== getSession()) return;
       setStatus(err.message || "Reset failed.", "err");
       notice(err.message || "Reset failed.");
     } finally {
-      busy = false;
-      render();
+      if (s === getSession()) {
+        busy = false;
+        render();
+      }
     }
   }
 
@@ -654,6 +663,7 @@ export function createAccess({ getSession, getSnapshot, setSnapshot, loadSnapsho
   return {
     render,
     clear() {
+      busy = false;
       pendingConfirm = null;
       statusMsg = "";
       statusKind = "";
