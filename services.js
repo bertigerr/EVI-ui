@@ -1020,9 +1020,17 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     grant.disabled = Boolean(getSnapshot()?.lock_ui_relaxations);
     const grantLabel = el("label", null, "access-inline-check");
     grantLabel.append(grant, `Allow host/network access for: ${(svc.skills || []).join(", ")}`);
-    form.append(grantLabel, caption("New accounts start in Read mode. Credentials are stored on the node, not in chat."));
+    if (svc.special_auth) {
+      if (svc.auth_type === "browser_sso") form.append(caption(
+        "Sign in with the paired browser first. EVI checks that existing session without copying cookies."));
+      if (svc.auth_type === "backoffice_session") form.append(caption(
+        "Your password is used only for login; only the session is retained."));
+      if (svc.auth_type === "looker_client_credentials") form.append(caption(
+        "The API keys stay on this node. Temporary tokens are not stored."));
+      form.append(caption("After connecting, allow each skill individually."));
+    } else form.append(grantLabel, caption("New accounts start in Read mode. Credentials are stored on the node, not in chat."));
     const actions = el("div", null, "access-actions");
-    const save = el("button", "Connect / save credential", "action accent");
+    const save = el("button", svc.special_auth ? "Connect and verify" : "Connect / save credential", "action accent");
     save.type = "submit";
     const cancel = el("button", "Cancel", "action");
     cancel.type = "button";
@@ -1032,8 +1040,10 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     form.onsubmit = ev => {
       ev.preventDefault();
       const cred = Object.fromEntries(Object.entries(fields).map(([k, inp]) => [k, inp.value]));
-      callSetup(wb, svc, { credential: cred, confirm_brokers: grant.checked },
-        "Credentials saved. Test the connection before use.");
+      for (const inp of Object.values(fields)) inp.value = "";
+      callSetup(wb, svc, { credential: cred, confirm_brokers: !svc.special_auth && grant.checked },
+        svc.special_auth ? "Connection verified. Grant the individual skills you need." :
+          "Credentials saved. Test the connection before use.");
     };
     return form;
   }
@@ -1046,6 +1056,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       for (const svc of wb.setup_services || []) {
         const key = `setup:${wb.id}:${svc.id}`;
         const acc = (wb.workstation_accounts || []).find(a => a.id === svc.account);
+        const connected = svc.special_auth ? svc.status !== "not_connected" : Boolean(acc);
         const entry = el("div", null, "svc-entry");
         const row = el("div", null, "svc-row");
         const info = el("div", null, "svc-txt");
@@ -1054,8 +1065,8 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
         const ping = pingResults.get(`${wb.id}:${svc.account}`);
         const labels = {
           not_connected: "Not connected", changed: "Endpoint/auth changed — disconnect first",
-          disabled: "Paused", credentials_required: "Credential required",
-          configured: ping?.label || "Credentials saved · not tested"
+          disabled: "Paused", credentials_required: "Credential required", expired: "Session expired · reconnect",
+          configured: svc.special_auth ? "Connected · tested per skill" : (ping?.label || "Credentials saved · not tested")
         };
         info.append(el("span", svc.title, "svc-name"),
           el("span", `${shortHost(svc.base_url)} · ${labels[svc.status] || svc.status}`, "svc-sub"));
@@ -1069,14 +1080,33 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
           buttons.append(b);
         };
         if (svc.status !== "changed") {
-          button(acc ? "Replace credential" : "Connect", () => {
+          button(connected ? (svc.special_auth ? "Reconnect" : "Replace credential") : "Connect", () => {
             setStatus("");
             cartridgeForm = { wb, svc, form: null };
             render();
             host.querySelector("h3")?.focus();
           });
         }
-        if (acc) {
+        if (svc.special_auth && connected) {
+          if (svc.status === "configured") {
+            for (const slug of svc.skills || []) {
+              const granted = (wb.skills || []).some(sk => sk.ref === `${wb.id}/${slug}` && sk.access === "on");
+              const tested = (svc.tested_skills || []).includes(slug);
+              info.append(el("span", `${slug} · ${granted ? "Allowed" : "Not allowed"} · ${tested ? "Verified" : "Not tested"}`, "svc-sub"));
+              if (!granted) button(`Allow ${slug}`, () => askInlineConfirm(key, `Allow ${slug}?`,
+                "Allow this skill to use its trusted host/network connector.", "Allow",
+                () => callSetup(wb, svc, { action: "grant", skill: slug, confirm_brokers: true }, `${slug} allowed.`)),
+                Boolean(snap.lock_ui_relaxations));
+              else {
+                button(`Test ${slug}`, () => callSetup(wb, svc, { action: "test", skill: slug }, `${slug} verified.`));
+                button(`Revoke ${slug}`, () => callSetup(wb, svc, { action: "revoke", skill: slug }, `${slug} revoked.`));
+              }
+            }
+          }
+          button("Disconnect", () => askInlineConfirm(key, `Disconnect ${svc.title}?`,
+            "Revoke all associated skills and remove the shared local connection.", "Disconnect",
+            () => callSetup(wb, svc, { action: "disconnect" }, "Service disconnected.")));
+        } else if (acc) {
           if (svc.status === "configured") {
             if (!allGranted) button("Allow skills", () => askInlineConfirm(key, "Allow cartridge skills?",
               `Host/network access: ${svc.skills.join(", ")}`, "Allow",

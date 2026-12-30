@@ -119,3 +119,5 @@ CHROMIUM=/path/to/chromium node tests/cartridge_setup.mjs
 ```
 
 The fixture uses synthetic Core responses, no external services or real credentials.
+
+Stage 2 interactive authentication: `node tests/cartridge_auth.mjs` (same Playwright/CHROMIUM requirements as the v1 test).
