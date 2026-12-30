@@ -12,6 +12,7 @@ import { ACTIVE_SPACE_SURFACE_MANIFEST } from "./surface_manifest.js";
 import { createAccess } from "./access.js";
 import { createServices } from "./services.js";
 import { createPanels } from "./panels.js";
+import { createScheduler } from "./scheduler.js";
 import { createPrefs } from "./prefs.js";
 import { createWorkspace } from "./workspace.js";
 
@@ -192,6 +193,7 @@ const workspace = createWorkspace({
   onDrawerOpen(name) {
     if (configDirty) scheduleConfigSync({ fromEvent: true });
     if (name === "Sortie") panels.renderSortieDrawer();
+    else if (name === "Schedule") scheduler.open();
     else if (name === "Artefacts") panels.renderArtefactsDrawer();
     else if (name === "Workbenches") panels.renderWorkbenchesDrawer();
   },
@@ -200,6 +202,8 @@ const workspace = createWorkspace({
   },
   onSendToChat: payload => attachSurfaceContextToChat(payload),
 });
+
+const scheduler = createScheduler(() => session, refreshLive, handleError);
 
 const panels = createPanels({
   prefs,
@@ -434,6 +438,7 @@ function resolvePendingConnect(result) {
 
 function controls() {
   const s = session;
+  scheduler.syncControls();
   const online = Boolean(s?.online);
   const busy = Boolean(s?.turn);
   const state = s?.state;
@@ -1023,6 +1028,7 @@ function refreshLive(s) {
   updateRead(s, "tasks", data => {
     if (JSON.stringify(data) === JSON.stringify(s.tasks)) return;
     s.tasks = data;
+    scheduler.update(data.scheduler);
     renderTasks(s);
   });
   updateRead(s, "diffs", data => {
@@ -1350,6 +1356,7 @@ function reset(reason = "") {
   }
   access.clear();
   services.clear();
+  scheduler.reset();
   resolvePendingConnect({ ok: false, reason });
   hideRemoteTrust();
   hideSessionConfirm();

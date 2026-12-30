@@ -311,6 +311,66 @@
         <div id="sortie-list"></div>
       </section>
 
+      <section id="Schedule" hidden>
+        <p id="schedule-info" class="drawer-note">Link a node to view schedules.</p>
+        <button class="action accent" id="schedule-new" type="button" aria-controls="schedule-form" aria-expanded="false" hidden>New schedule</button>
+        <form id="schedule-form" hidden>
+          <fieldset id="schedule-fields">
+            <label>Task
+              <textarea id="schedule-task" required maxlength="4000" rows="3" placeholder="What should happen?"></textarea>
+            </label>
+            <label>When
+              <select id="schedule-kind">
+                <option value="at">Once</option>
+                <option value="every">Repeat at intervals</option>
+                <option value="cron">Cron (UTC)</option>
+              </select>
+            </label>
+            <label id="schedule-date">Local date and time
+              <input type="datetime-local" id="schedule-at" required>
+            </label>
+            <div class="schedule-row" id="schedule-interval" hidden>
+              <label>Every <input type="number" id="schedule-every" min="1" value="15" required disabled></label>
+              <label>Unit
+                <select id="schedule-unit">
+                  <option value="1">Seconds</option><option value="60" selected>Minutes</option>
+                  <option value="3600">Hours</option><option value="86400">Days</option>
+                </select>
+              </label>
+            </div>
+            <label id="schedule-expression" hidden>Cron expression (UTC)
+              <input id="schedule-cron" required disabled maxlength="256" placeholder="0 8 * * *" autocomplete="off">
+              <small>Minute, hour, day, month, weekday. For 08:00 UTC daily, use 0 8 * * *.</small>
+            </label>
+            <label class="schedule-check" id="schedule-gate" hidden>
+              <input type="checkbox" id="schedule-watch">Only when a file changes
+            </label>
+            <div id="schedule-source" hidden>
+              <label>Workbench <select id="schedule-workbench" required disabled></select></label>
+              <label>Relative file path <input id="schedule-path" placeholder="status.txt" required disabled></label>
+              <small>The file is checked on schedule. Its contents are not sent to the model automatically.</small>
+            </div>
+            <label class="schedule-check"><input type="checkbox" id="schedule-agent">Run as an agent task</label>
+            <small id="schedule-policy">A reminder does not use the model.</small>
+            <div class="schedule-row">
+              <button type="submit" class="action accent" id="schedule-save">Create reminder</button>
+              <button type="button" class="action" id="schedule-discard">Discard</button>
+            </div>
+          </fieldset>
+        </form>
+        <p id="schedule-status" role="status" class="status-note"></p>
+        <div id="schedule-content" hidden>
+          <h3>Upcoming</h3>
+          <div id="schedule-upcoming"></div>
+          <h3>Recent runs</h3>
+          <div id="schedule-runs"></div>
+          <details id="schedule-archive" hidden>
+            <summary>Past schedules</summary>
+            <div id="schedule-past"></div>
+          </details>
+        </div>
+      </section>
+
       <section id="Artefacts" hidden>
         <div id="artefacts-list"></div>
       </section>
@@ -349,6 +409,7 @@
 
     <nav class="rail" aria-label="Side panels">
       <button data-panel="Sortie" aria-controls="drawer" aria-expanded="false">Sortie <b id="rail-sortie">0</b></button>
+      <button data-panel="Schedule" aria-controls="drawer" aria-expanded="false">Schedule <b id="rail-schedule">0</b></button>
       <button data-panel="Artefacts" aria-controls="drawer" aria-expanded="false">Artefacts <b id="rail-artefacts">0</b></button>
       <button data-panel="Workbenches" aria-controls="drawer" aria-expanded="false">Workbenches <b id="rail-workbenches">0</b></button>
       <button data-panel="Explorer" aria-controls="drawer" aria-expanded="false">Explorer <svg><use href="#folder"/></svg></button>

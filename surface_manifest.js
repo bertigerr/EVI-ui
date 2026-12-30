@@ -40,15 +40,22 @@ export const ACTIVE_SPACE_SURFACE_MANIFEST = Object.freeze({
       id: "node_profile",
       label: "Node & Profiles",
       location: "Top Bar",
-      summary: "Personal/Work profiles, node URL, accent color, theme, token rotate, disconnect.",
+      summary: "Node URL, profiles, accent, disconnect.",
       actions: ["Switch Personal/Work", "Rotate token", "Toggle theme"],
     },
     {
       id: "sortie",
       label: "Sortie",
       location: "Right Rail",
-      summary: "Isolated worker processes with approve, resume, and kill.",
+      summary: "Isolated worker processes.",
       actions: ["Approve worker", "Resume with answer", "Kill worker"],
+    },
+    {
+      id: "schedule",
+      label: "Schedule",
+      location: "Right Rail",
+      summary: "Reminders and opt-in agent tasks.",
+      actions: ["New schedule", "Recent runs", "Cancel"],
     },
     {
       id: "artefacts",
@@ -61,7 +68,7 @@ export const ACTIVE_SPACE_SURFACE_MANIFEST = Object.freeze({
       id: "workbenches",
       label: "Workbenches",
       location: "Right Rail",
-      summary: "Install Git repos, create/mount/unmount toolboxes, run tools, sync.",
+      summary: "Git repos, toolboxes and tools.",
       actions: ["Add/mount/unmount", "Run/create tool", "Sync & share"],
     },
     {
@@ -75,7 +82,7 @@ export const ACTIVE_SPACE_SURFACE_MANIFEST = Object.freeze({
       id: "settings",
       label: "Settings",
       location: "Top Bar",
-      summary: "Display, Appearance, Monitor, Services, Access (guards/DLP/skills/CLIs).",
+      summary: "Display, Appearance, Monitor, Services, Access.",
       actions: ["Connect/toggle Services", "Access: guards, DLP, skills, CLIs", "Reset defaults"],
     },
   ],
@@ -97,7 +104,7 @@ export const ACTIVE_SPACE_SURFACE_MANIFEST = Object.freeze({
     },
     {
       goal: "Search memory or log a Pilot Log entry",
-      how: "Left Dock → Memory (or Open Pilot Log on Home) to search FTS5 memory or add an entry.",
+      how: "Left Dock → Memory, or Open Pilot Log on Home.",
     },
     {
       goal: "Review or approve reflection diffs",
