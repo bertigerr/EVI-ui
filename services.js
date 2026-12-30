@@ -1065,7 +1065,8 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
         const ping = pingResults.get(`${wb.id}:${svc.account}`);
         const labels = {
           not_connected: "Not connected", changed: "Endpoint/auth changed — disconnect first",
-          disabled: "Paused", credentials_required: "Credential required", expired: "Session expired · reconnect",
+          disabled: "Paused", credentials_required: "Credential required", expired: "Session expired · sign in again",
+          session_available: "Existing session available · verify before connecting",
           configured: svc.special_auth ? "Connected · tested per skill" : (ping?.label || "Credentials saved · not tested")
         };
         info.append(el("span", svc.title, "svc-name"),
@@ -1080,7 +1081,11 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
           buttons.append(b);
         };
         if (svc.status !== "changed") {
-          button(connected ? (svc.special_auth ? "Reconnect" : "Replace credential") : "Connect", () => {
+          if (svc.auth_type === "backoffice_session") button("Use existing session", () => callSetup(
+            wb, svc, { action: "reuse_session" }, "Existing Backoffice session verified."
+          ));
+          button(svc.auth_type === "backoffice_session" ? "Sign in with password" :
+            (connected ? (svc.special_auth ? "Reconnect" : "Replace credential") : "Connect"), () => {
             setStatus("");
             cartridgeForm = { wb, svc, form: null };
             render();
