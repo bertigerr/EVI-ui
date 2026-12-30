@@ -56,7 +56,11 @@ or `sessionStorage`). Reloading or disconnecting clears the session cleanly.
   gateway probe (`POST /api/v1/models/probe`), confirmed hot model switch & epoch rotation
   (`POST /api/v1/models/select`), manual epoch rotation (`POST /api/v1/rotate`), and ephemeral
   session token rotation (`POST /api/v1/session/rotate`).
-- **Right Rail (`Sortie`, `Artefacts`, `Workbenches`, `Explorer`):**
+- **Right Rail (`Sortie`, `Schedule`, `Artefacts`, `Workbenches`, `Explorer`):**
+  - **Schedule:** create reminders or explicitly allow agent tasks, once in local time, at
+    intervals or by UTC cron. Recurring schedules can watch a mounted text file. See upcoming
+    checks and recent results, and cancel pending or future runs. The active node must be running.
+    New results appear as in-app notices while connected. Core 1.6.0 supports viewing only.
   - **Sortie:** live worker PCBs with `Approve`, `Kill` (inline confirmed), and `Resume` + answer
     (`POST /api/v1/workers/<pid>/action`). Active workers drive a soft terrain wake.
   - **Artefacts:** 3-layer Anti-Blind-Approve reflection diff reviewer (`Approve` without autofocus,
