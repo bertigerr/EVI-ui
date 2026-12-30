@@ -306,6 +306,7 @@ function makeToggle(checked, disabled, ariaLabel, onChange) {
 export function createServices({ getSession, getSnapshot, setSnapshot, loadSnapshot, onSync, onOpenWorkbenches }) {
   const host = $("services-options");
   let activeForm = null;
+  let cartridgeForm = null;
   let pendingConfirm = null; // { key, title, detail, actionLabel, danger, onConfirm }
   const pingResults = new Map(); // `${wbId}:${accId}` -> { ok, label }
   let statusMsg = "";
@@ -319,6 +320,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
 
   function dismiss() {
     activeForm = null;
+    cartridgeForm = null;
     pendingConfirm = null;
     host.replaceChildren();
     if (!busy) setStatus("");
@@ -343,7 +345,8 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
 
   function findWorkstationWb(snap) {
     const wbs = Array.isArray(snap?.workbenches) ? snap.workbenches : [];
-    return wbs.find(w => w.has_workstation_config) || null;
+    return wbs.find(w => w.id === "workstation" && w.has_workstation_config) ||
+      wbs.find(w => w.has_workstation_config) || null;
   }
 
   function askInlineConfirm(key, title, detail, actionLabel, onConfirm, { danger = true } = {}) {
@@ -451,7 +454,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     }
   }
 
-  async function testAccount(wbId, acc) {
+  async function testAccount(wbId, acc, pingSkill = "workstation") {
     const s = getSession();
     if (!s?.online || busy) return;
     const key = `${wbId}:${acc.id}`;
@@ -461,7 +464,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     try {
       const res = await s.api("skills/run", {
         workbench: wbId,
-        skill: "workstation",
+        skill: pingSkill,
         args: ["ping", "--account", acc.id],
         timeout_sec: 15,
       });
@@ -960,12 +963,206 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     return wrap;
   }
 
+  async function callSetup(wb, svc, body, message) {
+    const s = getSession();
+    if (!s?.online || busy) return;
+    busy = true;
+    const submitted = cartridgeForm;
+    setStatus("Saving service…");
+    render();
+    try {
+      const result = await s.api(
+        `workbenches/${encodeURIComponent(wb.id)}/setup/${encodeURIComponent(svc.id)}`,
+        { revision: svc.revision, ...body }
+      );
+      if (s !== getSession()) return;
+      if (result?.security) setSnapshot(result.security);
+      else await loadSnapshot({ silent: true });
+      if (s !== getSession()) return;
+      pingResults.delete(`${wb.id}:${svc.account}`);
+      cartridgeForm = null;
+      pendingConfirm = null;
+      setStatus(message, "ok");
+      onSync();
+    } catch (err) {
+      if (s !== getSession()) return;
+      // The account may have been saved before a permission step failed.
+      await loadSnapshot({ silent: true });
+      if (s !== getSession()) return;
+      if (submitted === cartridgeForm) setStatus(err.message || "Service setup failed.", "err");
+    } finally {
+      if (s === getSession()) {
+        busy = false;
+        render();
+      }
+    }
+  }
+
+  function buildCartridgeForm(wb, svc) {
+    const form = el("form", null, "svc-form");
+    form.autocomplete = "off";
+    form.append(caption(svc.description || ""));
+    form.append(caption(`Trusted endpoint: ${svc.base_url} · ${svc.provider}`));
+    const fields = {};
+    for (const field of svc.fields || []) {
+      const inp = el("input");
+      inp.type = field.secret ? "password" : "text";
+      inp.autocomplete = field.secret ? "new-password" : "off";
+      inp.spellcheck = false;
+      inp.required = true;
+      const label = el("label", field.label, "access-field");
+      label.append(inp);
+      fields[field.key] = inp;
+      form.append(label);
+    }
+    const grant = el("input");
+    grant.type = "checkbox";
+    grant.disabled = Boolean(getSnapshot()?.lock_ui_relaxations);
+    const grantLabel = el("label", null, "access-inline-check");
+    grantLabel.append(grant, `Allow host/network access for: ${(svc.skills || []).join(", ")}`);
+    if (svc.special_auth) {
+      if (svc.auth_type === "browser_sso") form.append(caption(
+        "Sign in with the paired browser first. EVI checks that existing session without copying cookies."));
+      if (svc.auth_type === "backoffice_session") form.append(caption(
+        "Your password is used only for login; only the session is retained."));
+      if (svc.auth_type === "looker_client_credentials") form.append(caption(
+        "The API keys stay on this node. Temporary tokens are not stored."));
+      form.append(caption("After connecting, allow each skill individually."));
+    } else form.append(grantLabel, caption("New accounts start in Read mode. Credentials are stored on the node, not in chat."));
+    const actions = el("div", null, "access-actions");
+    const save = el("button", svc.special_auth ? "Connect and verify" : "Connect / save credential", "action accent");
+    save.type = "submit";
+    const cancel = el("button", "Cancel", "action");
+    cancel.type = "button";
+    cancel.onclick = () => { cartridgeForm = null; setStatus(""); render(); };
+    actions.append(save, cancel);
+    form.append(actions);
+    form.onsubmit = ev => {
+      ev.preventDefault();
+      const cred = Object.fromEntries(Object.entries(fields).map(([k, inp]) => [k, inp.value]));
+      for (const inp of Object.values(fields)) inp.value = "";
+      callSetup(wb, svc, { credential: cred, confirm_brokers: !svc.special_auth && grant.checked },
+        svc.special_auth ? "Connection verified. Grant the individual skills you need." :
+          "Credentials saved. Test the connection before use.");
+    };
+    return form;
+  }
+
+  function renderCartridges(snap) {
+    for (const wb of snap.workbenches || []) {
+      if (!(wb.setup_services || []).length && !wb.setup_error) continue;
+      host.append(el("h3", wb.name || wb.id));
+      if (wb.setup_error) host.append(el("p", wb.setup_error, "status-note err"));
+      for (const svc of wb.setup_services || []) {
+        const key = `setup:${wb.id}:${svc.id}`;
+        const acc = (wb.workstation_accounts || []).find(a => a.id === svc.account);
+        const connected = svc.special_auth ? svc.status !== "not_connected" : Boolean(acc);
+        const entry = el("div", null, "svc-entry");
+        const row = el("div", null, "svc-row");
+        const info = el("div", null, "svc-txt");
+        const allGranted = (svc.skills || []).every(slug =>
+          (wb.skills || []).some(sk => sk.ref === `${wb.id}/${slug}` && sk.access === "on"));
+        const ping = pingResults.get(`${wb.id}:${svc.account}`);
+        const labels = {
+          not_connected: "Not connected", changed: "Endpoint/auth changed — disconnect first",
+          disabled: "Paused", credentials_required: "Credential required", expired: "Session expired · sign in again",
+          session_available: "Existing session available · verify before connecting",
+          configured: svc.special_auth ? "Connected · tested per skill" : (ping?.label || "Credentials saved · not tested")
+        };
+        info.append(el("span", svc.title, "svc-name"),
+          el("span", `${shortHost(svc.base_url)} · ${labels[svc.status] || svc.status}`, "svc-sub"));
+        if (svc.status === "configured" && !allGranted) info.append(el("span", "Skill access not granted", "svc-sub"));
+        const buttons = el("div", null, "svc-right");
+        const button = (label, action, disabled = false) => {
+          const b = el("button", label, "action svc-edit");
+          b.type = "button";
+          b.disabled = busy || disabled;
+          b.onclick = action;
+          buttons.append(b);
+        };
+        if (svc.status !== "changed") {
+          if (svc.auth_type === "backoffice_session") button("Use existing session", () => callSetup(
+            wb, svc, { action: "reuse_session" }, "Existing Backoffice session verified."
+          ));
+          button(svc.auth_type === "backoffice_session" ? "Sign in with password" :
+            (connected ? (svc.special_auth ? "Reconnect" : "Replace credential") : "Connect"), () => {
+            setStatus("");
+            cartridgeForm = { wb, svc, form: null };
+            render();
+            host.querySelector("h3")?.focus();
+          });
+        }
+        if (svc.special_auth && connected) {
+          if (svc.status === "configured") {
+            for (const slug of svc.skills || []) {
+              const granted = (wb.skills || []).some(sk => sk.ref === `${wb.id}/${slug}` && sk.access === "on");
+              const tested = (svc.tested_skills || []).includes(slug);
+              info.append(el("span", `${slug} · ${granted ? "Allowed" : "Not allowed"} · ${tested ? "Verified" : "Not tested"}`, "svc-sub"));
+              if (!granted) button(`Allow ${slug}`, () => askInlineConfirm(key, `Allow ${slug}?`,
+                "Allow this skill to use its trusted host/network connector.", "Allow",
+                () => callSetup(wb, svc, { action: "grant", skill: slug, confirm_brokers: true }, `${slug} allowed.`)),
+                Boolean(snap.lock_ui_relaxations));
+              else {
+                button(`Test ${slug}`, () => callSetup(wb, svc, { action: "test", skill: slug }, `${slug} verified.`));
+                button(`Revoke ${slug}`, () => callSetup(wb, svc, { action: "revoke", skill: slug }, `${slug} revoked.`));
+              }
+            }
+          }
+          button("Disconnect", () => askInlineConfirm(key, `Disconnect ${svc.title}?`,
+            "Revoke all associated skills and remove the shared local connection.", "Disconnect",
+            () => callSetup(wb, svc, { action: "disconnect" }, "Service disconnected.")));
+        } else if (acc) {
+          if (svc.status === "configured") {
+            if (!allGranted) button("Allow skills", () => askInlineConfirm(key, "Allow cartridge skills?",
+              `Host/network access: ${svc.skills.join(", ")}`, "Allow",
+              () => callSetup(wb, svc, { action: "grant", confirm_brokers: true }, "Skill access granted.")),
+              Boolean(snap.lock_ui_relaxations));
+            if (svc.ping_skill) button("Test connection", () => testAccount(wb.id, acc, svc.ping_skill), !allGranted);
+            else info.append(el("span", "No connection test declared", "svc-sub"));
+            const mode = el("select", null, "svc-mode");
+            mode.setAttribute("aria-label", `${svc.title} access mode`);
+            for (const [value, label] of Object.entries(MODE_LABELS)) mode.add(new Option(label, value));
+            mode.value = acc.mode;
+            mode.disabled = busy;
+            mode.onchange = () => {
+              const next = mode.value;
+              const save = () => callAccount(wb.id, {
+                action: "set_mode", account: acc.id, mode: next, confirm_relax: true
+              }, `${svc.title} mode saved.`);
+              if (MODE_RANK[next] > MODE_RANK[acc.mode]) askInlineConfirm(key,
+                `Allow ${MODE_LABELS[next]}?`, "This changes the service's allowed operations.", "Allow", save);
+              else save();
+            };
+            buttons.append(mode);
+          }
+          button("Disconnect", () => askInlineConfirm(key, `Disconnect ${svc.title}?`,
+            "Remove the account and its unshared local credential. Shared skill permissions remain independently managed.",
+            "Disconnect", () => callSetup(wb, svc, { action: "disconnect" }, "Service disconnected.")));
+        }
+        row.append(info, buttons);
+        entry.append(row);
+        const confirmation = renderConfirmFor(key);
+        if (confirmation) entry.append(confirmation);
+        host.append(entry);
+      }
+    }
+  }
+
   function render() {
     if (!host) return;
     const s = getSession();
     const snap = getSnapshot();
     const wb = findWorkstationWb(snap);
     if (activeForm && !activeForm.spec.isTelegramBot && activeForm.wbId !== wb?.id) dismiss();
+    if (cartridgeForm) {
+      const next = (snap?.workbenches || []).find(w => w.id === cartridgeForm.wb.id)
+        ?.setup_services?.find(d => d.id === cartridgeForm.svc.id);
+      if (!next || next.revision !== cartridgeForm.svc.revision) {
+        cartridgeForm = null;
+        setStatus("Service definition changed; review the new endpoint before entering credentials.", "err");
+      }
+    }
+    if (s?.online && cartridgeForm?.form?.isConnected && !busy && !cartridgeForm.form.inert) return;
     if (s?.online && activeForm?.form?.isConnected && !activeForm.form.inert && !busy && !pendingConfirm) return;
     host.replaceChildren();
     if (!s?.online) {
@@ -983,7 +1180,17 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       host.append(note);
     }
 
-    const accounts = wb?.workstation_accounts || [];
+    if (cartridgeForm) {
+      const { wb: cartridge, svc } = cartridgeForm;
+      const title = el("h3", `Connect ${svc.title}`);
+      title.tabIndex = -1;
+      cartridgeForm.form ??= buildCartridgeForm(cartridge, svc);
+      cartridgeForm.form.inert = busy;
+      host.append(title, cartridgeForm.form);
+      return;
+    }
+    const declaredAccounts = new Set((wb?.setup_services || []).map(svc => svc.account));
+    const accounts = (wb?.workstation_accounts || []).filter(a => !declaredAccounts.has(a.id));
     const tg = snap.telegram || {};
     if (activeForm && (wb || activeForm.spec.isTelegramBot)) {
       const { spec, account } = activeForm;
@@ -1024,6 +1231,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
       }
     }
 
+    renderCartridges(snap);
     host.append(el("h3", "Connect a service"));
     const list = el("div", null, "svc-catalog");
     for (const spec of catalog) {
@@ -1067,6 +1275,7 @@ export function createServices({ getSession, getSnapshot, setSnapshot, loadSnaps
     clear() {
       busy = false;
       activeForm = null;
+      cartridgeForm = null;
       pendingConfirm = null;
       pingResults.clear();
       statusMsg = "";
