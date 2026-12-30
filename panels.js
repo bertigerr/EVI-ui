@@ -1514,7 +1514,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onBro
         if (wbInfo?.is_git) {
           const syncBtn = el("button", "Sync from Git (pull & check)", "action accent");
           syncBtn.type = "button";
-          syncBtn.onclick = async () => {
+          const syncRevision = async (revision = "") => {
             const sess = getSession();
             if (!sess?.online) return;
             syncBtn.disabled = true;
@@ -1522,7 +1522,18 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onBro
             syncStatus.textContent = "";
             syncOut.replaceChildren();
             try {
-              const res = await sess.api(`workbenches/${encodeURIComponent(wbName)}/sync`, {});
+              const res = await sess.api(`workbenches/${encodeURIComponent(wbName)}/sync`,
+                revision ? { confirmed_revision: revision } : {});
+              if (res.confirmation_required) {
+                syncStatus.className = "status-note warn";
+                syncStatus.textContent = res.message || "Review trusted cartridge update.";
+                syncOut.append(el("pre", `${res.from_rev} → ${res.to_rev}\n${res.diff_stat || ""}`));
+                const approve = el("button", "Apply this reviewed revision", "action accent");
+                approve.type = "button";
+                approve.onclick = () => syncRevision(res.to_rev);
+                syncOut.append(approve);
+                return;
+              }
               syncStatus.className = "status-note " + (res.check?.ok ? "ok" : "warn");
               syncStatus.textContent = res.updated
                 ? `Updated ${res.from_rev} → ${res.to_rev}.`
@@ -1541,6 +1552,7 @@ export function createPanels({ prefs, workspace, getSession, onRefreshAll, onBro
               syncBtn.textContent = "Sync from Git (pull & check)";
             }
           };
+          syncBtn.onclick = () => syncRevision();
           syncBtns.append(syncBtn);
         }
 

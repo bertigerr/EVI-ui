@@ -107,3 +107,15 @@ The original v1 client remains available at [`/hud.html`](hud.html) or via
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE).
+
+### Declarative cartridge services
+
+With a Core that supports `setup.services`, Services displays declarations from every mounted cartridge. The setup form shows the fixed endpoint and uses Core-provided credential labels/secret masking. Host/network permissions require explicit consent, and trusted Git updates require approval of the previewed revision. New accounts start read-only. For older Core versions, existing manual account setup still works.
+
+Run the service onboarding browser fixture with Node.js, Playwright and a Chromium executable:
+
+```sh
+CHROMIUM=/path/to/chromium node tests/cartridge_setup.mjs
+```
+
+The fixture uses synthetic Core responses, no external services or real credentials.
